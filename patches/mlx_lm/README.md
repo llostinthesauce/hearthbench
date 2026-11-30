@@ -33,7 +33,7 @@ short window cannot see. `serve_local.sh` passes the catalog values.
 ## 03 — Metal OOM shield
 
 Upstream calls `batch_generator.next()` unguarded. A prompt that exceeds the
-~41.7 GB Metal working-set limit raises `[METAL] Command buffer execution
+~41.7 GB Metal memory limit (`max_buffer_length`) raises `[METAL] Command buffer execution
 failed: Insufficient Memory`, which kills the generation thread silently; every
 waiting client then hangs until its own timeout (900 s per request in the
 showdown harness). The shield fails the pending requests at once, closes the
