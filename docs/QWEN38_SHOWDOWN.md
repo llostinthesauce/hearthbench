@@ -11,6 +11,40 @@ calling is not a faster version of the same assistant.
 
 ---
 
+## Results
+
+In September 2026 I compared nine builds of Qwen3.8-27B to see what lower precision costs. Each was served with a 73,728-token context and scored on eight kinds of task, with thinking off and prompts up to 65,536 tokens.
+
+| Build | Runtime | Disk GB | Output tok/s | Score |
+|---|---|---:|---:|---:|
+| lmstudio-community MLX 4-bit | mlx_lm | 16.1 | 17.3 | 0.984 |
+| mlx-community oQ4 (mixed precision) | mlx_lm | 16.7 | 16.8 | 0.987 |
+| lmstudio-community MLX 5-bit | mlx_lm | 19.4 | 14.6 | 0.976 |
+| lmstudio-community MLX 6-bit | mlx_lm | 22.8 | 12.6 | 0.985 (7 of 8) |
+| lmstudio-community MLX 8-bit | mlx_lm | 29.5 | 9.5 | 0.945 (6 of 8) |
+| bartowski Q4_K_M | llama.cpp | 17.4 | 14.9 | 0.984 |
+| lmstudio-community Q4_K_M | llama.cpp | 17.7 | 15.4 | 0.938 |
+| bartowski Q5_K_M | llama.cpp | 20.9 | 12.9 | 0.987 |
+| bartowski Q6_K | llama.cpp | 23.9 | 11.5 | 0.984 |
+
+The score is a plain average of the task types that finished. The 6-bit and 8-bit MLX builds didn't finish all eight, so their scores don't compare directly with the rest.
+
+What I take from it:
+
+- **Most builds tie.** The tests were too easy to separate them, and gaps of a few thousandths mean nothing here. On these tasks the larger files bought no measurable improvement.
+- **Output speed falls with size.** The 8-bit MLX build generated text at a little over half the speed of the 4-bit one.
+- **The same label can hide a different conversion.** Two publishers' `Q4_K_M` files scored 0.984 and 0.938. The weaker one scored 0.8 on agent tasks and 0.83 on following instructions, where the other scored 1.0 on both.
+
+Some conditions matter when reading the table:
+
+- The llama.cpp builds used an 8-bit KV cache (the memory of earlier tokens), and the MLX builds used full precision. A gap between runtimes isn't purely down to the weights.
+- It covers weight quantization only. The runner also has KV-cache, speculative decoding and reasoning experiments, but no results from those are reported here.
+- **Running it today won't reproduce these numbers.** The launcher now always serves Qwen3.8-27B with thinking on at `xhigh`, even when the runner asks for it off. Runtimes and sampling defaults have changed since September too.
+
+Scores for each kind of task are in the [results log](RESULTS.md#qwen38-27b-at-different-precisions).
+
+---
+
 ## What this model actually is
 
 `Qwen/Qwen3.8-27B` is `model_type: qwen3_5`, and two properties of it shape the

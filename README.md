@@ -11,6 +11,7 @@ It was built and measured on a single M5 Pro MacBook Pro with 64 GB of memory. O
 - **Repairs `mlx_lm`.** The MLX text server needs four fixes that aren't upstream. They're kept as [patches](patches/mlx_lm/README.md), and the launcher refuses to start `mlx_lm` if one is missing.
 - **Tests behavior.** Evals cover tool calling, multi-step agent tasks, reasoning, grounding, long context, instruction following and determinism. Everything is scored by code; no eval uses another model as the judge.
 - **Runs everyday tasks.** `llm bench work` gives one or two models the same 15 seeded tasks, such as code review and reconciling data. It can also produce a blind side-by-side review sheet.
+- **Keeps a results log.** `llm results` rebuilds [one page](docs/RESULTS.md) from every stored run.
 - **Reports gaps.** An unfinished run is marked `exhaustive: false`. An eval that aborted counts as missing, not as zero.
 
 Servers bind to `127.0.0.1` by default, inference is local, and there's no telemetry. A few commands do go online when you ask them to: `llm update --check`, anything with `--fetch`, `llm bench --prepare-tokenizer`, and the showdown's model downloader.
@@ -58,6 +59,7 @@ Any OpenAI-compatible client can now use `http://127.0.0.1:8080/v1` for llama.cp
 | `llm doctor` | Read-only check for missing fixes, bad paths and unsafe endpoints |
 | `llm models sync` | Rescan after adding or removing weights |
 | `llm models inspect qwen27 --backend llamacpp` | Show the resolved context and sampling settings, and where each came from |
+| `llm results` | Rebuild the results page and the table above from stored runs |
 | `llm update --check` | Compare installed runtimes with current releases |
 | `llm pi sync` | Preview matching settings for the Pi coding agent. `--apply` writes them, with backups |
 
@@ -72,7 +74,7 @@ llm bench challenge --fetch --dry-run             # download a small public ques
 llm bench challenge --model qwen27                # run it
 ```
 
-Two of the 15 everyday tasks run the Pi coding agent, so they need it installed. Without `--model`, `work` uses the configured oMLX model and stops if there isn't one. Results go to `results/`, which Git ignores. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) explains the scoring and which numbers can be compared.
+Two of the 15 everyday tasks run the Pi coding agent, so they need it installed. Without `--model`, `work` uses the configured oMLX model and stops if there isn't one. Results go to `results/`, which Git ignores, and `llm results` adds them to the results page. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) explains the scoring and which numbers can be compared.
 
 ## How it works
 
@@ -104,37 +106,33 @@ The fixes cover problems found in use:
 
 Reinstalling `mlx-lm` silently removes all four. `llm doctor` names any that are missing, and `scripts/apply_serving_patches.py` puts them back.
 
-## Qwen3.8-27B quantization results
+## Results
 
-In September 2026 I compared nine builds of Qwen3.8-27B to see what lower precision costs. Each was served with a 73,728-token context and scored on eight kinds of task, with thinking off and prompts up to 65,536 tokens.
+These are the models I tested most recently, each at its highest reasoning setting. **[See every result](docs/RESULTS.md)** for the other builds, the conditions and where each file came from.
 
-| Build | Runtime | Disk GB | Output tok/s | Score |
-|---|---|---:|---:|---:|
-| lmstudio-community MLX 4-bit | mlx_lm | 16.1 | 17.3 | 0.984 |
-| mlx-community oQ4 (mixed precision) | mlx_lm | 16.7 | 16.8 | 0.987 |
-| lmstudio-community MLX 5-bit | mlx_lm | 19.4 | 14.6 | 0.976 |
-| lmstudio-community MLX 6-bit | mlx_lm | 22.8 | 12.6 | 0.985 (7 of 8) |
-| lmstudio-community MLX 8-bit | mlx_lm | 29.5 | 9.5 | 0.945 (6 of 8) |
-| bartowski Q4_K_M | llama.cpp | 17.4 | 14.9 | 0.984 |
-| lmstudio-community Q4_K_M | llama.cpp | 17.7 | 15.4 | 0.938 |
-| bartowski Q5_K_M | llama.cpp | 20.9 | 12.9 | 0.987 |
-| bartowski Q6_K | llama.cpp | 23.9 | 11.5 | 0.984 |
+<!-- results:start -->
 
-The score is a plain average of the task types that finished. The 6-bit and 8-bit MLX builds didn't finish all eight, so their scores don't compare directly with the rest.
+| Model | Everyday work | Hard problems | Challenge questions | Output tok/s | First answer | Weights | Tested |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NemoChonk Nano 95B A7B Preview, MLX oQ3e with MTP | 89% | 12/15 | 5/6 | 49 | 148 s | 50 GB | Dec 19, 2026 |
+| Muse Glimmer 1.5 30B, MLX 4-bit | 88% | 14/15 | 17/18 | 18 | 183 s | 20 GB | Dec 19, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | 85% | 11/15 | 14/18 | 71 | 57 s | 49 GB | Dec 19, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | 83% | not run | 8/11 | 12 | 113 s | 21 GB | Dec 19, 2026 |
 
-What I take from it:
+<!-- results:end -->
 
-- **Most builds tie.** The tests were too easy to separate them, and gaps of a few thousandths mean nothing here. On these tasks the larger files bought no measurable improvement.
-- **Output speed falls with size.** The 8-bit MLX build generated text at a little over half the speed of the 4-bit one.
-- **The same label can hide a different conversion.** Two publishers' `Q4_K_M` files scored 0.984 and 0.938. The weaker one scored 0.8 on agent tasks and 0.83 on following instructions, where the other scored 1.0 on both.
+- **Everyday work** is a score over 15 tasks such as code review, reconciling data and using tools.
+- **Hard problems** counts right answers on 15 agent, logic and math tasks.
+- **Challenge questions** counts right answers on a small sample of public questions. Some models have done fewer rounds, so their totals are smaller.
+- **First answer** is how long the model reasoned before its reply started, on a 1,000-token prompt.
 
-Some conditions matter when reading the table:
+What I took from the December 19 runs:
 
-- The llama.cpp builds used an 8-bit KV cache (the memory of earlier tokens), and the MLX builds used full precision. A gap between runtimes isn't purely down to the weights.
-- It covers weight quantization only. The runner also has KV-cache, speculative decoding and reasoning experiments, but no results from those are reported here.
-- **Running it today won't reproduce these numbers.** The launcher now always serves Qwen3.8-27B with thinking on at `xhigh`, even when the runner asks for it off. Runtimes and sampling defaults have changed since September too.
+- **Everyday scores are a tie.** Qwen4 scored 85% and 88% on two runs of the same tasks, so these gaps don't rank the models.
+- **Muse did best on the harder questions and made me wait for it.** Its typical everyday task took 88 seconds, against 13 for Qwen4.
+- **Qwen4 is the quickest, but it often adds Markdown to answers that should be bare.** That happened on 7 of its 14 right challenge answers, so a program reading its output has to allow for it.
 
-The method, pinned model revisions and commands are in [docs/QWEN38_SHOWDOWN.md](docs/QWEN38_SHOWDOWN.md).
+There's no single overall score yet. I also compared nine builds of one model to see what lower precision costs, in the [Qwen3.8-27B study](docs/QWEN38_SHOWDOWN.md#results).
 
 ## Configuration
 
@@ -183,6 +181,7 @@ The smoke test is a static check. It compiles every script, looks for duplicated
 | Guide | Covers |
 |---|---|
 | [Serving](docs/SERVING.md) | Ports, lifecycle, every setting and the `mlx_lm` fixes |
+| [Results](docs/RESULTS.md) | Every published result, with conditions and sources |
 | [Benchmarks](docs/BENCHMARKS.md) | Methods, metrics and scoring |
 | [Agent benchmark](docs/AGENTIC_BENCHMARK.md) | A short set of agent tasks |
 | [Adding models](docs/ADDING_MODELS.md) | Storage, discovery and catalog fields |

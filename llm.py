@@ -7,6 +7,7 @@ llm — unified local inference control plane
   llm use    <selector> [--backend] [--port]       # stop, then serve
   llm restart [--port N]                           # same model, fresh server
   llm bench  [--results-dir] [--max-pass]
+  llm results [--check]                            # rebuild docs/RESULTS.md
   llm smoke  [--dry-run]
   llm list   [--backend]
   llm status
@@ -18,6 +19,7 @@ Delegates to existing scripts — nothing is re-implemented here.
   serve  → scripts/serve_local.sh  (os.execv; signal goes straight to server)
   menu   → scripts/llama_serve_menu.py  (interactive model+backend picker)
   bench  → bench_tui.py            (interactive five-backend TUI)
+  results → scripts/results_log.py (imported directly)
   smoke  → scripts/smoke_test.py
   list   → scripts/model_registry.py   (imported directly)
   status → HTTP health probes on inference ports
@@ -559,6 +561,15 @@ def cmd_smoke(args: argparse.Namespace) -> None:
     subprocess.run(cmd, cwd=ROOT, check=False)
 
 
+def cmd_results(args: argparse.Namespace) -> None:
+    import results_log
+    options = ["--check"] if args.check else []
+    for name in ("results", "everything"):
+        if value := getattr(args, name):
+            options += [f"--{name}", str(value)]
+    raise SystemExit(results_log.main(options))
+
+
 # ---------------------------------------------------------------------------
 # web
 # ---------------------------------------------------------------------------
@@ -600,6 +611,7 @@ examples:
   llm serve --backend omlx           # loopback oMLX catalog, models load on demand
   llm serve gemma26 --dry-run
   llm bench
+  llm results                      # rebuild the results page from stored runs
   llm smoke
   llm list
   llm list --backend mlx
@@ -692,6 +704,13 @@ examples:
         entry.add_argument("rest", nargs=argparse.REMAINDER,
                            help="Arguments passed straight through to the script")
         entry.set_defaults(func=cmd_showdown, script=script)
+
+    rp = sub.add_parser("results", help="Rebuild docs/RESULTS.md and the README table from stored runs")
+    rp.add_argument("--results", type=Path, help="Folder of stored runs (default: results/)")
+    rp.add_argument("--check", action="store_true", help="Change nothing; exit 1 if the page is out of date")
+    rp.add_argument("--everything", type=Path, metavar="FILE",
+                    help="Write a local page with every model to FILE, which Git must ignore")
+    rp.set_defaults(func=cmd_results)
 
     kp = sub.add_parser("smoke", help="Run the benchmark pipeline smoke test")
     kp.add_argument("--dry-run", action="store_true",

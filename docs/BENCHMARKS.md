@@ -3,6 +3,21 @@
 Use work samples for everyday quality, streaming profiles for speed, and the
 older focused evals to diagnose a specific capability. Results stay local.
 
+## The results page
+
+```bash
+llm results            # rebuild docs/RESULTS.md and the README table
+llm results --check    # say whether they're out of date
+```
+
+The page is generated from the stored runs under `results/`, which are only read.
+A new run appears on the next rebuild. Only builds listed in
+`configs/results_models.json` are published, and the match is on the exact file or
+folder name. To publish another build, check that its repository is a plain
+conversion of the original release, then add a line. The command names anything
+it skipped. `--everything FILE` writes a local page with every model, to a path
+Git ignores.
+
 ## Challenge samples
 
 ```bash
