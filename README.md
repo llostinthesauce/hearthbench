@@ -6,7 +6,7 @@ It was built and measured on a single M5 Pro MacBook Pro with 64 GB of memory. O
 
 ## What it does
 
-- **Finds models.** Scans LM Studio's model folder and registers only complete models. It checks the GGUF header and that every shard of a split file is present. For MLX it reads each safetensors header and checks the tensor offsets against the file size, so a half-finished download doesn't get served.
+- **Finds models.** Scans LM Studio's model folder and skips anything that looks incomplete. For MLX it reads each safetensors header and checks the tensor offsets against the file size, which catches a half-finished download. The GGUF check is lighter. It looks at the file header, a minimum size and whether every shard of a split file is there, so a GGUF that was cut off partway can still get through.
 - **Serves them.** `llm serve` picks a backend from the files on disk and starts it on a fixed local port. Family names such as `qwen27` resolve to a preferred build.
 - **Repairs `mlx_lm`.** The MLX text server needs four fixes that aren't upstream. They're kept as [patches](patches/mlx_lm/README.md), and the launcher refuses to start `mlx_lm` if one is missing.
 - **Tests behavior.** Evals cover tool calling, multi-step agent tasks, reasoning, grounding, long context, instruction following and determinism. Everything is scored by code; no eval uses another model as the judge.
@@ -108,17 +108,17 @@ Reinstalling `mlx-lm` silently removes all four. `llm doctor` names any that are
 
 In September 2026 I compared nine builds of Qwen3.8-27B to see what lower precision costs. Each was served with a 73,728-token context and scored on eight kinds of task, with thinking off and prompts up to 65,536 tokens.
 
-| Build | Runtime | Disk GB | Prompt tok/s | Output tok/s | Score |
-|---|---|---:|---:|---:|---:|
-| lmstudio-community MLX 4-bit | mlx_lm | 16.1 | 255.2 | 17.3 | 0.984 |
-| mlx-community oQ4 (mixed precision) | mlx_lm | 16.7 | 248.4 | 16.8 | 0.987 |
-| lmstudio-community MLX 5-bit | mlx_lm | 19.4 | 239.4 | 14.6 | 0.976 |
-| lmstudio-community MLX 6-bit | mlx_lm | 22.8 | 196.1 | 12.6 | 0.985 (7 of 8) |
-| lmstudio-community MLX 8-bit | mlx_lm | 29.5 | 208.9 | 9.5 | 0.945 (6 of 8) |
-| bartowski Q4_K_M | llama.cpp | 17.4 | 210.9 | 14.9 | 0.984 |
-| lmstudio-community Q4_K_M | llama.cpp | 17.7 | 211.6 | 15.4 | 0.938 |
-| bartowski Q5_K_M | llama.cpp | 20.9 | 203.3 | 12.9 | 0.987 |
-| bartowski Q6_K | llama.cpp | 23.9 | 208.8 | 11.5 | 0.984 |
+| Build | Runtime | Disk GB | Output tok/s | Score |
+|---|---|---:|---:|---:|
+| lmstudio-community MLX 4-bit | mlx_lm | 16.1 | 17.3 | 0.984 |
+| mlx-community oQ4 (mixed precision) | mlx_lm | 16.7 | 16.8 | 0.987 |
+| lmstudio-community MLX 5-bit | mlx_lm | 19.4 | 14.6 | 0.976 |
+| lmstudio-community MLX 6-bit | mlx_lm | 22.8 | 12.6 | 0.985 (7 of 8) |
+| lmstudio-community MLX 8-bit | mlx_lm | 29.5 | 9.5 | 0.945 (6 of 8) |
+| bartowski Q4_K_M | llama.cpp | 17.4 | 14.9 | 0.984 |
+| lmstudio-community Q4_K_M | llama.cpp | 17.7 | 15.4 | 0.938 |
+| bartowski Q5_K_M | llama.cpp | 20.9 | 12.9 | 0.987 |
+| bartowski Q6_K | llama.cpp | 23.9 | 11.5 | 0.984 |
 
 The score is a plain average of the task types that finished. The 6-bit and 8-bit MLX builds didn't finish all eight, so their scores don't compare directly with the rest.
 
@@ -126,7 +126,7 @@ What I take from it:
 
 - **Most builds tie.** The tests were too easy to separate them, and gaps of a few thousandths mean nothing here. On these tasks the larger files bought no measurable improvement.
 - **Output speed falls with size.** The 8-bit MLX build generated text at a little over half the speed of the 4-bit one.
-- **The same label can hide a different model.** Two publishers' `Q4_K_M` files scored 0.984 and 0.938. The weaker one scored 0.8 on agent tasks and 0.83 on following instructions, where the other scored 1.0 on both.
+- **The same label can hide a different conversion.** Two publishers' `Q4_K_M` files scored 0.984 and 0.938. The weaker one scored 0.8 on agent tasks and 0.83 on following instructions, where the other scored 1.0 on both.
 
 Some conditions matter when reading the table:
 
