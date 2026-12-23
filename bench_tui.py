@@ -52,6 +52,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from prompts import PASSES as ALL_PASSES
+from model_policy import required_reasoning_effort, required_reasoning_fields
 import model_registry
 import memutil
 
@@ -110,6 +111,7 @@ def _discover_models(config_path: Path) -> list[dict[str, Any]]:
                     "family_id": row.get("family_id", "?"),
                     "quant": row.get("quant", "?"),
                     "mtp_supported": mtp_supported,
+                    "server_binary": row.get("server_binary", ""),
                     "architecture": row.get("architecture", "dense"),
                     "label": (
                         f"[{row.get('quant', '?')}] {row.get('family_id', '?')}"
@@ -206,6 +208,7 @@ def _wait_for_port(
         "messages": [{"role": "user", "content": "Reply with: OK"}],
         "max_tokens": 4,
         "temperature": 0.0,
+        **required_reasoning_fields(model_id),
     }
     while time.time() < deadline:
         if proc.poll() is not None:
@@ -335,6 +338,7 @@ def run_tui(results_dir: Path, config_v2: Path, preselect_model_cap: bool = Fals
         return ", ".join(state["sel_evals"]) if state["sel_evals"] else "none"
 
     nav_choices = [
+        questionary.Choice("Everyday work · local tasks, tools and Pi", value="work"),
         questionary.Choice("1. Backends - which engines to use", value="backends"),
         questionary.Choice("2. Models & Quants - which variants", value="models"),
         questionary.Choice("3. Passes - what test sizes", value="passes"),
@@ -350,6 +354,27 @@ def run_tui(results_dir: Path, config_v2: Path, preselect_model_cap: bool = Fals
         page = _abort(questionary.select("Go to:", choices=nav_choices).ask())
         if page == "exit":
             raise SystemExit(0)
+
+        if page == "work":
+            selection = _abort(questionary.select("Work benchmark", choices=[
+                questionary.Choice("Daily oMLX model", value="daily"),
+                questionary.Choice("Compare daily oMLX with Qwen4 GGUF", value="compare"),
+                questionary.Choice("Back", value="back"),
+            ]).ask())
+            if selection == "back":
+                continue
+            output = results_dir / time.strftime("work_%Y%m%d_%H%M%S")
+            command = [sys.executable, str(REPO_ROOT / "llm.py"), "bench", "work",
+                       "--results-dir", str(output)]
+            if selection == "compare":
+                command += ["--compare", "qwen4"]
+            if state["dry_run"]:
+                command += ["--dry-run"]
+            if _abort(questionary.confirm("Run on fresh local servers, one at a time?").ask()):
+                result = subprocess.run(command, cwd=REPO_ROOT)
+                if result.returncode:
+                    console.print("[yellow]Run incomplete. Check the output above.[/yellow]")
+            continue
 
         if page == "backends":
             prev = set(state["backends"]) or {"llamacpp"}
@@ -433,7 +458,7 @@ def run_tui(results_dir: Path, config_v2: Path, preselect_model_cap: bool = Fals
                 ).ask() or False
             if selected:
                 state["eval_thinking"] = questionary.confirm(
-                    "Enable model thinking for quality evals? (uses 4x token budgets)",
+                    "Enable thinking for other models? (4x budgets, Qwen4 always uses xhigh)",
                     default=state["eval_thinking"],
                 ).ask() or False
             console.print(f"  [green]Evals: {_fmt_evals()}[/green]")
@@ -479,10 +504,12 @@ def run_tui(results_dir: Path, config_v2: Path, preselect_model_cap: bool = Fals
             table.add_row("Passes", _fmt_passes())
             table.add_row("Quality evals", _fmt_evals())
             if state["sel_evals"]:
-                table.add_row(
-                    "Eval thinking",
-                    "On (4x budgets)" if state["eval_thinking"] else "Off",
-                )
+                selected = state["sel_gguf"] + state["sel_api"] + state["sel_mlx"]
+                efforts = {required_reasoning_effort(m["name"]) for m in selected}
+                label = "On (4x budgets)" if state["eval_thinking"] else "Off"
+                if "xhigh" in efforts:
+                    label = "Qwen4 xhigh (4x budgets)" + (f", others {label}" if None in efforts else "")
+                table.add_row("Eval thinking", label)
             table.add_row("Cooldown", f"{state['cooldown_s']}s")
             table.add_row("Mem guard", f"{state['mem_guard']:.0f}%")
             table.add_row("Dry run", "[bold yellow]Yes[/bold yellow]" if state["dry_run"] else "No")
@@ -517,6 +544,7 @@ def run_tui(results_dir: Path, config_v2: Path, preselect_model_cap: bool = Fals
                         cooldown=state["cooldown_s"],
                         mem_guard=state["mem_guard"],
                         architecture=model.get("architecture", "dense"),
+                        variant_binary=model.get("server_binary", ""),
                     )
                     console.print(f" [green]CSV -> {csv_path}[/green]")
                     if i < len(state["sel_gguf"]) - 1:
@@ -667,7 +695,7 @@ def run_tui(results_dir: Path, config_v2: Path, preselect_model_cap: bool = Fals
                             ctx_cap=model["ctx_cap"],
                             allow_fetch=bool(state["eval_fetch"]),
                             allow_code_execution=bool(state["eval_exec"]),
-                            token_scale=4.0 if state["eval_thinking"] else 1.0,
+                            token_scale=4.0 if state["eval_thinking"] else None,
                             enable_thinking=bool(state["eval_thinking"]),
                         )
                         console.print(f" [green]CSV -> {csv_path}[/green]")

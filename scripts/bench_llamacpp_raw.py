@@ -13,7 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import csv
+import json
 import os
 import subprocess
 import sys
@@ -30,6 +30,7 @@ FIELDS = [
     "prompt_tps", "gen_tps", "ttft_s", "peak_mem_pct", "status",
     "quant", "concurrency", "mtp", "draft_tokens", "draft_accepted_tokens",
     "draft_accept_rate", "token_count_method", "generated_text", "ctx_clamp",
+    "bench_binary", "build_number", "build_commit", "decode_depth",
 ]
 
 MAX_GEN_TPS = 300.0
@@ -39,6 +40,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import model_registry
+import local_config
+from model_policy import resolve_policy
 from prompts import PASSES
 from benchmark_csv import append_measurement, context_clamp
 import memutil
@@ -72,16 +75,38 @@ class MemSampler:
         return round(self.peak, 1)
 
 
+def _measure(binary: Path, model: str, prompt: int, generate: int, depth: int) -> dict:
+    args = [str(binary), "-m", model, "-p", str(prompt), "-n", str(generate),
+            "-d", str(depth), "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on",
+            "-b", "512", "-r", "1", "--output", "json"]
+    proc = subprocess.run(args, capture_output=True, text=True, check=False,
+                          timeout=max(600, generate * 4))
+    if proc.returncode:
+        raise RuntimeError(f"rc{proc.returncode}")
+    rows = [row for row in json.loads(proc.stdout)
+            if (row["n_prompt"], row["n_gen"], row["n_depth"]) == (prompt, generate, depth)]
+    if len(rows) != 1 or not rows[0].get("build_commit") or rows[0].get("build_number") is None:
+        raise ValueError("missing requested llama-bench workload or build identity")
+    return rows[0]
+
+
 def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
                   ctx_cap: int = 131072, model_size_gb: float = 0,
                   quant: str = "?", cooldown: int = DEFAULT_COOLDOWN,
                   mem_guard: float = 80.0, dry_run: bool = False,
-                  architecture: str = "dense") -> Path:
+                  architecture: str = "dense", *, variant_binary: str = "") -> Path:
     model_name = Path(model_path).name
     run_id = str(uuid.uuid4())[:8]
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     out_csv = output_dir / f"llamacpp_raw_{model_name.replace('.gguf','')}_{ts}.csv"
     output_dir.mkdir(parents=True, exist_ok=True)
+    config = local_config.load_config()
+    policy = resolve_policy(model_path, "llamacpp")
+    family = policy["family_id"]
+    server = local_config.llamacpp_server_binary(config, family, variant_binary)
+    binary = server.with_name("llama-bench") if server else Path("llama-bench")
+    allocation = local_config.llamacpp_model_settings(config, family).get("context_tokens")
+    ctx_cap = min(ctx_cap, allocation or policy["declared_context"] or ctx_cap)
 
     for i, p in enumerate(passes):
         raw_ctx = p["ctx"]
@@ -101,9 +126,11 @@ def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
                 raw_ctx = safe_ctx
         ctx_used = min(raw_ctx, ctx_cap)
         ctx_clamp = context_clamp(ctx_cap if p["ctx"] == -1 else p["ctx"], ctx_used)
+        gen_tokens = min(p["gen_tokens"], ctx_cap)
+        decode_depth = min(ctx_used, ctx_cap - gen_tokens)
 
         if dry_run:
-            print(f"  [DRY RUN] {p['id']}: ctx={ctx_used} gen={p['gen_tokens']}")
+            print(f"  [DRY RUN] {binary} {p['id']}: prefill={ctx_used} decode_depth={decode_depth} gen={gen_tokens}")
             continue
 
         mem_pct = memutil.virtual_memory().percent
@@ -117,26 +144,17 @@ def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
             print(f"  SKIP {p['id']}: mem {mem_pct:.0f}%")
             continue
 
-        cmd = ["llama-bench", "-m", model_path, "-p", str(ctx_used),
-               "-n", str(p["gen_tokens"]), "-b", "512", "-r", "1", "--output", "csv"]
         sampler = MemSampler(); sampler.start()
         prompt_tps = gen_tps = 0.0; prompt_tokens_out = ctx_used
+        build = {}
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False,
-                                  timeout=max(600, p["gen_tokens"] * 4))
-            if proc.returncode == 0:
-                lines = [l for l in proc.stdout.strip().splitlines()
-                         if l.startswith("build_commit") or l.startswith('"')]
-                if len(lines) > 1:
-                    for row in csv.DictReader(lines):
-                        avg = float(row.get("avg_ts", 0) or 0)
-                        np_ = int(row.get("n_prompt", 0) or 0)
-                        ng_ = int(row.get("n_gen", 0) or 0)
-                        if np_ > 0 and ng_ == 0:
-                            prompt_tps, prompt_tokens_out = avg, np_
-                        elif ng_ > 0 and np_ == 0:
-                            gen_tps = avg
-            status = "ok" if proc.returncode == 0 else f"error:rc{proc.returncode}"
+            prefill = _measure(binary, model_path, ctx_used, 0, 0)
+            generate = _measure(binary, model_path, 0, gen_tokens, decode_depth)
+            build = {key: prefill[key] for key in ("build_number", "build_commit")}
+            if any(generate[key] != value for key, value in build.items()):
+                raise ValueError("llama-bench build changed between measurements")
+            prompt_tps, gen_tps = float(prefill["avg_ts"]), float(generate["avg_ts"])
+            status = "ok"
         except subprocess.TimeoutExpired:
             status = "timeout"
         except Exception as exc:
@@ -154,10 +172,11 @@ def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
         append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
             "model_name": model_name, "backend": "LLAMACPP_RAW", "pass_name": p["id"],
             "ctx_cap": ctx_cap, "ctx_used": ctx_used, "prompt_tokens": prompt_tokens_out,
-            "gen_tokens": p["gen_tokens"], "prompt_tps": round(prompt_tps, 2),
+            "gen_tokens": gen_tokens, "prompt_tps": round(prompt_tps, 2),
             "gen_tps": round(gen_tps, 2), "ttft_s": 0.0, "peak_mem_pct": peak,
             "status": status, "ctx_clamp": ctx_clamp, "quant": quant, "concurrency": 1, "mtp": "off",
-            "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": token_count_method})
+            "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": token_count_method,
+            "bench_binary": str(binary), "decode_depth": decode_depth, **build})
 
         ok = status == "ok"
         print(f"  {'OK' if ok else 'FAIL'} {p['id']}: p {prompt_tps:.0f} · g {gen_tps:.1f} t/s · mem {peak:.0f}%")
@@ -193,12 +212,15 @@ def main() -> None:
                 continue
             path = row["path"]
             gb = Path(path).stat().st_size / (1024**3)
-            models.append((path, row["ctx_cap"], gb, row.get("quant", "?"), row.get("architecture", "dense")))
+            models.append((path, row["ctx_cap"], gb, row.get("quant", "?"), row.get("architecture", "dense"), row.get("server_binary", "")))
     elif args.model:
         path = os.path.expanduser(args.model)
         if Path(path).exists():
             gb = Path(path).stat().st_size / (1024**3)
-            models.append((path, args.ctx_cap, gb, args.quant, args.architecture))
+            rows = model_registry.iter_models(args.config) if args.config.is_file() else []
+            binary = next((row.get("server_binary", "") for row in rows
+                           if row["backend"] == "llamacpp" and Path(row["path"]).resolve() == Path(path).resolve()), "")
+            models.append((path, args.ctx_cap, gb, args.quant, args.architecture, binary))
         else:
             print(f"Model not found: {path}")
             sys.exit(1)
@@ -206,10 +228,10 @@ def main() -> None:
         ap.print_help()
         return
 
-    for path, ctx_cap, size_gb, quant, arch in models:
+    for path, ctx_cap, size_gb, quant, arch, binary in models:
         print(f"\n=== {Path(path).name} ({arch}) ===")
         run_benchmark(path, selected_passes, args.output_dir, ctx_cap, size_gb, quant,
-                      args.cooldown, args.mem_guard, args.dry_run, arch)
+                      args.cooldown, args.mem_guard, args.dry_run, arch, variant_binary=binary)
 
 
 if __name__ == "__main__":

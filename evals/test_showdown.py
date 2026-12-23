@@ -25,7 +25,7 @@ def test_selection_is_loadable_and_every_artifact_is_pinned():
     for artifact in selection["artifacts"]:
         assert len(artifact["revision"]) == 40, artifact["id"]
         assert artifact["runtime"] in {"mlx", "llamacpp"}
-        assert artifact["tier"] in {"core", "method", "derivative", "optional"}
+        assert artifact["tier"] in {"core", "method", "optional"}
 
 
 def test_artifact_ids_are_unique():

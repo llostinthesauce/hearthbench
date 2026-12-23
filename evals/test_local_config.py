@@ -18,8 +18,9 @@ def test_missing_config_uses_loopback_and_lmstudio_root(tmp_path, monkeypatch):
     assert config["endpoints"]["llamacpp"]["base_url"] == "http://127.0.0.1:8080/v1"
     assert config["endpoints"]["mlx"]["base_url"] == "http://127.0.0.1:8085/v1"
     assert config["endpoints"]["lmstudio"]["base_url"] == "http://127.0.0.1:1234/v1"
+    assert config["endpoints"]["omlx"]["base_url"] == "http://127.0.0.1:18333/v1"
     # Only configured model endpoints belong here. Port 8000 is unassigned.
-    assert set(config["endpoints"]) == {"llamacpp", "mlx", "lmstudio"}
+    assert set(config["endpoints"]) == {"llamacpp", "mlx", "lmstudio", "omlx"}
 
 
 def test_toml_overrides_ports_and_reads_external_projects(tmp_path):

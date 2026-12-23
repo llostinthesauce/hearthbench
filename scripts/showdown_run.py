@@ -203,7 +203,7 @@ def build_arms(selection: Dict[str, Any], mode: str, serve_ctx: int = DEFAULT_SE
 
     # --- reasoning mode, everything else held -----------------------------
     # Capped at medium: the serving notes record a reproduced hidden-reasoning loop at
-    # low and medium on exact-count prompts, and Pi already caps xhigh at medium.
+    # low and medium on exact-count prompts.
     # Going higher here would be re-running a known failure, not an experiment.
     for effort in ("low", "medium"):
         add(PIVOT_MLX, reasoning=effort, group="reasoning_study",

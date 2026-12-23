@@ -1,6 +1,6 @@
 # Serving, in plain language
 
-This is the map of how local inference works on this machine: what lives where,
+This is the map of how local inference works here: what lives where,
 how to start and stop it, and what each knob actually does. Every claim here is
 either verifiable by running the command shown or came out of a measurement in
 this repository — not from vendor documentation.
@@ -27,20 +27,25 @@ Clients can connect to a running server or launch a specific model.
 
 | Who | How it borrows | Cares which model is loaded? |
 | --- | --- | --- |
-| opencode | points at `127.0.0.1:8080` / `:8085` | No — uses whatever is loaded |
-| pi | same, via `configs/harnesses/pi.models.json` | No |
+| Any OpenAI-compatible client (opencode, scripts) | points at `127.0.0.1:8080` / `:8085` | No. Uses whatever is loaded |
+| Pi | `llm pi sync --apply` aligns the direct endpoints and the authenticated oMLX profiles | Generic profiles follow the port. oMLX profiles send the selected alias |
+| `scripts/qwen_helper.py` | resolves the configured stock Qwen family, or `qwen27` without a setting | Yes. Checks the exact artifact before sending a task |
 | On-demand client | calls `scripts/serve_local.sh` with a model selector | Yes |
 
-The opencode/pi pattern is the good one: they aim at a **port**, not a model. You
-change what is loaded and they follow, with no config edit.
+Pointing at a **port**, not a model, is the good pattern: you change what is
+loaded and the clients follow, with no config edit. `serving.default_qwen` in
+`configs/local.toml` sets the helper's model.
 
 An on-demand client can pass the chosen model and `--fatal-worker` to the same
 launcher. Pass `--ctx` only when the caller has configured a context override.
+`llm doctor` can check such a client: give it a `route_command` in
+`configs/local.toml` (see `configs/local.example.toml`).
 
 **Nothing here is "global."** The only machine-level pieces are three one-line
 wrappers in `~/.local/bin` (`llm`, `local-ai`, `llama-serve`) and Homebrew's
-`llama-server` binary. Models all live under `~/.lmstudio/models`, and the
-launcher refuses paths outside it.
+`llama-server` binary for the direct runtimes. Their model registry uses
+`~/.lmstudio/models`. The bundled oMLX runtime uses its dedicated
+`~/.omlx/models` catalog.
 
 ### The ports
 
@@ -49,6 +54,7 @@ launcher refuses paths outside it.
 | 8080 | llama.cpp (GGUF files) | the launcher |
 | 8085 | MLX (model directories) | the launcher |
 | 1234 | LM Studio | the LM Studio app — not ours, `stop --all` leaves it alone |
+| 18333 | oMLX, authenticated on loopback | `llm serve --backend omlx` |
 
 ---
 
@@ -57,10 +63,14 @@ launcher refuses paths outside it.
 ```bash
 llm help                        # command reference (also: llm help serve)
 llm status                      # what is running, and which model
-llm serve                       # interactive picker
-llm serve qwen27                # start the family's best model
+llm serve                       # configured daily oMLX model, or the picker without one
+llm serve --pick                # direct model picker
+llm serve qwen4                 # stock Qwen4 GGUF on 8080
+llm serve qwen27                # preferred stock Qwen3.8 variant
+llm serve --backend omlx        # start the oMLX catalog service
 llm use qwen27 --port 8085      # switch the loaded model (stop, then serve)
-llm restart                     # fresh server, same model
+llm restart                     # restart the configured daily service
+llm stop --port 18333           # stop the daily catalog
 llm stop --port 8085            # stop one
 llm stop --all                  # stop everything we started
 llm bench                       # the benchmark TUI
@@ -80,15 +90,79 @@ Two things worth knowing:
 - **A listening port is not readiness.** `/v1/models` answers while weights are
   still loading. `llm status` shows `loading` for that state and `serving` once
   the server answers. Only a real completion proves it can generate.
-- **`llm status` reads the model from the server's process arguments, not from
-  `/v1/models`.** MLX's `/v1/models` returns a scan of your whole Hugging Face
-  cache and the loaded model is not first in the list — it once reported a TTS
-  checkpoint while Qwen3.8-27B was loaded.
+- For direct MLX and llama.cpp, `llm status` identifies the model from the
+  process arguments. For oMLX, it reports the number of loaded models from
+  `/health` without triggering a load. An idle oMLX catalog can accept requests.
 
 **Restart after interrupting a generation.** A server that served an aborted
 request was measured at ~2.8 prompt tokens/sec against 414–473 on a fresh one.
 Observed once and confounded by leftover swap, so it is not proven — but
 `llm restart` is cheap.
+
+### oMLX and Pi
+
+oMLX is optional. Set `[serving.omlx].default_model = "muse15"` in `configs/local.toml`,
+run `llm serve` in one terminal, then `pi` in another. The launcher checks
+that the alias maps to the sole default, has complete weights and locks xhigh.
+If the alias is absent from local.toml, bare serve opens the direct picker.
+To select the daily route explicitly, run
+
+```bash
+PI_OFFLINE=1 pi --model omlx/muse15 --thinking xhigh
+```
+
+The launcher calls the bundled CLI from oMLX 0.8.7. It serves the configured
+catalog, so choose the model in the client. `llm restart --backend omlx` and
+`llm stop --port 18333` manage the service. The launcher applies port overrides
+for that process. `~/.omlx/model_settings.json` controls the model context,
+Lightning MTP, and SSD N-gram offload. `~/.omlx/settings.json` owns auth and the
+memory guard. The tested profile leaves Muse unpinned with a 30-minute idle timeout.
+`llm pi sync --apply` sets xhigh as the only thinking level on the configured
+Muse and Qwen4 oMLX models. The generic direct profiles still follow the model on their
+port. When they use Qwen4, the local server enforces xhigh.
+
+For NemoChonk, use `/model` in Pi and choose `omlx/nemochonk`, or run
+`pi --offline --model omlx/nemochonk --thinking max`. Local profiles pin the highest
+supported level. NemoChonk uses Max, Muse 1.5 and both Qwens use XHigh. Selecting
+a model in the oMLX app does not change the model ID Pi requests. Choose
+`omlx/qwen4-35b-oq6e` for Qwen4. Switching models on a 64 GiB Mac
+can evict the other model, so avoid simultaneous heavy requests.
+If oMLX reports HTTP 507, check memory pressure and close unused applications
+before retrying. Neither model requires a permanent wired memory override
+for the short prompts tested here.
+
+The tested Muse profile allows **262,144 total tokens**, including up to **32,768
+generated tokens** for thinking and the answer. Budget at most 229,376 tokens
+for input, including templates, history and tool definitions, to leave the full
+output allowance. Pi can reduce output as context grows. Check the profile with
+`llm models inspect muse15`.
+
+On December 20, the 64 GiB Mac recovered six values across 229,362 input
+tokens. The growing ledger reused 120,832 cached tokens at that step and
+still took 460 seconds to start generating. Cold 98,280-token input took
+307 seconds to first token. Prefer smaller working sets and stable prefixes
+for interactive edits. This tests retrieval with short answers. Long project
+reasoning and a full 32K generation are separate workloads.
+
+The [Meta DFlash assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant/tree/f8417c127ef82fd30337acd210ea2a89c9f9f65c)
+is separate from the target weights. oMLX quantizes it to 4 bits at load.
+The shared service allows one request at a time and uses a 6 GB RAM-only
+prompt cache. oMLX manages vision features separately and may store them
+locally on disk. Keep the prefill guard on. For Pi image support see
+[Muse model notes](MODEL_NOTES.md#muse-glimmer-15-30b).
+
+**Qwen4 alternative.** Its limits remain 196,608 context and 65,536
+generated tokens. Check them with `llm models inspect qwen4 --backend omlx`.
+
+On December 12, the 64 GiB machine recovered three codes near the start,
+middle and end of a 193,976-token input in 102 seconds through oMLX. Available
+memory fell to about 5 GiB. A 252,014-token attempt returned no usable
+completion. The exact cause was unresolved. Both probes used an experimental
+262,144 allocation. The Qwen4 setting leaves margin below the failed attempt.
+GGUF recovered the same codes at 191,037 input tokens in 218 seconds with
+about 19 GiB still available. These are short-answer retrieval tests. They
+do not establish reliable reasoning at every position or a full 65,536-token
+generation. Launch one model at a time for long contexts.
 
 ---
 
@@ -122,8 +196,9 @@ by quant label.
 
 ### Context: model capacity, allocation, and tested workloads
 
-Default serving uses the installed model's native window. llama.cpp receives
-`-c 0` and one slot; MLX grows its cache dynamically. The old 65,536 catalog
+Ordinary llama.cpp chat launches use the model's native window (`-c 0`) and
+one slot unless the family has a local allocation. Qwen4 GGUF is set to
+262,144. MLX grows its cache dynamically. The old 65,536 catalog
 value is no longer a default serving ceiling. `llm serve MODEL --ctx N` makes
 an explicit allocation choice for llama.cpp; on MLX the launcher reports that
 this flag does not enforce a cache limit.
@@ -135,8 +210,11 @@ that evidence remains relevant, but it is not a universal model limit. Model
 policy keeps declared context separate from recommended and verified workloads.
 It does not silently apply RoPE/YaRN extensions beyond native context.
 
-Existing externally generated pi/opencode settings may retain their own 64K
-client budgets; this pass does not rewrite those machine configurations.
+Pi's direct MLX client has a 65,536-token budget. Its generic GGUF profile
+uses the smaller of 262,144 and the smallest installed GGUF's configured
+allocation. LM Studio manages its own server settings. `llm pi sync` previews changes.
+`llm pi sync --apply` backs up
+and merges them without replacing other providers. `llm doctor` checks drift.
 
 ### KV cache: two different knobs with similar names
 
@@ -157,10 +235,9 @@ Two traps:
   explicit `--kv-type f16`.
 - **The launcher still routes KV experiments to `mlx_vlm`.** MLX-LM 0.32.0
   now offers native KV quantization, but that path is not enabled here. Asking for KV quantization
-  switches you to `mlx_vlm.server`, which accepts *no sampling flags whatsoever*
-  — so you silently change `top_k` and the repetition penalties at the same
-  time. Any KV comparison therefore needs an `mlx_vlm --kv-bits 0` control arm,
-  or you cannot attribute the result to KV rather than to the server swap.
+  switches you to `mlx_vlm.server`. The core supplies omitted sampling settings
+  through request middleware on that backend. Use an `mlx_vlm --kv-bits 0`
+  control arm to isolate cache changes from the backend switch.
 
 Also model-specific: Qwen3.8-27B is `model_type qwen3_5`, a hybrid attention
 design with `full_attention_interval = 4`, so **only 16 of its 64 layers hold a
@@ -169,44 +246,42 @@ transfer. Measure.
 
 ### Sampling
 
-The defaults live in `configs/model_catalog.json` and are applied server-side:
+The authoritative resolver is `scripts/model_policy.py`. It combines installed
+model metadata with `configs/model_catalog.json`, including separate thinking
+and nonthinking recipes. Do not copy one Qwen recipe into every client/model.
+For example, current Qwen nonthinking uses temperature 0.7, top-p 0.8, presence
+penalty 1.5 and repetition penalty 1.0; Gemma uses different values.
 
-```
-temperature 0.7 · top_p 0.95 · top_k 20
-repetition_penalty 1.05 · presence_penalty 0.2 · repetition_context_size 2048
-```
+The launcher applies defaults to llama.cpp and patched mlx-lm. The core's
+`mlx_vlm_server.py` middleware applies them per request for mlx-vlm and maps
+Pi's `default_model` alias to the model chosen at startup. Explicit request
+samplers remain overrides. Pi's managed local profiles omit sampler fields.
 
-- **temperature** — randomness. 0 is greedy/deterministic.
-- **top_p 0.95** — sample from the smallest set of tokens covering 95% of
-  probability.
-- **top_k 20** — never consider more than the 20 likeliest tokens.
-- **repetition/presence penalty** — push down tokens that already appeared.
-- **repetition_context_size 2048** — *how far back* those penalties look. This
-  one is load-bearing: upstream's default is 20 tokens, and a window that short
-  cannot see repeated reasoning cycles that recur 1000–1200 tokens apart, which
-  is exactly the shape of the Qwen thinking loop.
-
-Which server accepts them matters: `mlx_lm.server` accepts all of the above
-(only because of a local patch — see §6). `mlx_vlm.server` accepts none of them;
-sampling there is per-request only. `llama-server` has its own spellings
-(`--repeat-penalty`, `--repeat-last-n`).
+Changing core policy affects new launches (and live policy reads); restart an
+already running server to pick up launch-time defaults. Pi provider/endpoints
+need `llm pi sync --apply` after those definitions change. No background updater
+silently changes runtimes.
 
 ### Thinking and reasoning effort
 
-Three separate things that are easy to conflate:
+**Qwen4 always uses `xhigh`.** Its native default is `high`. For local chat
+and benchmarks, the core sets `enable_thinking=true` and `reasoning_effort=xhigh`.
+Those settings take priority over launch flags, saved chat choices and client
+requests, including `--no-thinking`.
 
-1. **`enable_thinking`** — whether the model produces hidden reasoning. Off by
-   default everywhere here. Not a level; it is a boolean, and "off" means no
-   `reasoning_effort` key at all.
-2. **`reasoning_effort`** — how much, when thinking is on. **Capped at
-   `medium`.** `high`/`xhigh`/`max` map down, because Qwen3.8-27B looped for
-   28,598 reasoning characters at `xhigh` on an exact-word-count prompt.
-   On the same prompt `low` and `medium` used up a 512-token answer budget
-   before reaching content — budget exhaustion, weaker evidence than the xhigh
-   loop, but not proof they are safe either. Disabling thinking is what
-   terminated cleanly.
-3. **`reasoning_content`** — the field name for *past* turns' thinking in the
-   conversation history. See §6; getting this wrong breaks multi-turn tool use.
+llama.cpp accepts per-request overrides of both startup flags. To enforce
+the lock, the launcher reads the GGUF's embedded template, prepends the two
+required inputs and caches that copy by content hash for `--chat-template-file`.
+The original weights and template stay on disk as supplied. On oMLX the local
+model settings pin both keys with `forced_ct_kwargs`.
+
+**Stock Qwen3.8-27B** also runs at `xhigh`. Monitor
+long generations and preserve timeout and format errors separately. In an earlier exact-word-count test this model
+looped for 28,598 reasoning characters at `xhigh`. On the same prompt `low`
+and `medium` exhausted a 512-token answer budget before reaching content.
+
+`reasoning_content` carries prior turns' thinking in the conversation
+history. See §6 for the multi-turn tool handling.
 
 A response that terminates is not proof of instruction compliance. Exact-count
 and format misses are a different failure from a serving loop; report them
@@ -227,39 +302,12 @@ but still has no `qwen3_5_mtp` implementation.
 
 ## 5. Which model to use
 
-From a 12-hour, 9-configuration matrix on this machine (September 2026):
-
-- **Default: `mlx-community/Qwen3.8-27B-oQ4`.** Mixed per-module precision at
-  4.86 bpw. Tied for the highest capability measured (0.987) while running 33%
-  faster than 6-bit and using 40% less energy.
-- **Fallback: `lmstudio-community/Qwen3.8-27B-MLX-4bit`** — within noise
-  (0.984, 17.3 tok/s). Genuinely fine.
-- **llama.cpp fallback: `bartowski/Qwen3.8-27B-Q5_K_M.gguf`.** Q5_K_M dominates
-  Q6_K on capability, speed, size *and* energy, so Q6_K buys nothing.
-
-Those three are what remain of the dense family on disk as of 2026-09-21.
-Removed that day: MLX 5-bit and 6-bit, bartowski Q4_K_M and Q6_K, and the
-three Qwen3.8 MTP draft heads. Every one was dominated by something
-still present, or a duplicate of it. `llm serve qwen27` picks the right variant
-per backend, so nothing referenced them by path and nothing broke.
-
-Also still here, deliberately: `lmstudio-community/Qwen3.8-27B-GGUF`, which is only
-the 888 MB `mmproj` vision projector — the machine's only one. Vision was never
-tested in the matrix.
-- **Never 6-bit or 8-bit, and never escalate to them.** Capability is flat from
-  4-bit to 8-bit — seven of nine arms scored 0.976–0.987, and tool calling,
-  instruction following, retrieval and determinism were **perfect on every
-  arm**. 8-bit was the *worst* configuration tested: lowest capability of the
-  MLX ladder (0.945), slowest (9.5 vs 17.3 tok/s), hottest (95 °C), 61.9 GB
-  RAM, and it failed a multi-file agent task 3/3. At 29.5 GB of weights it is
-  memory-bound, not compute-bound; its low average wattage is the GPU starving,
-  not efficiency.
-
-The practical upshot: **there is no quality tier above 4-bit-class to escalate
-to.** If any code routes hard requests to a bigger quant, delete it.
-
-`llm serve qwen27` resolves to the right one automatically. Asking for a
-specific path always gets exactly that path.
+`llm serve qwen27` selects the preferred stock Qwen3.8 variant.
+Use `llm serve gemma26` for a direct MLX example.
+The catalog chooses among family variants. A specific path or variant
+always selects that artifact. Use `llm models sync` after adding/removing
+weights, then `llm doctor`. Historical benchmark results describe their measured
+artifacts and workloads, not a universal ban on other quantizations or models.
 
 ---
 
@@ -336,7 +384,7 @@ measurement.
 | Model repeats itself in a long tool session | `llm doctor`; suspect the `reasoning_content` alias |
 | Every answer identical at temperature > 0 | the sampler bug in §6; re-measure |
 | App freezes on a big paste | context above the ceiling; §4 |
-| Server up but nothing completes | dead generation thread; use `--fatal-worker` |
+| Server up but nothing completes | dead generation thread; use `--fatal-worker` (both MLX servers) |
 | Suddenly very slow prompt processing | `llm restart` |
 | Which command will actually run? | add `--dry-run` to `serve_local.sh` |
 
@@ -346,8 +394,8 @@ the exact command and exits without starting anything.
 
 ## 8. October 4 audit and current runtime
 
-The serving environment is pinned to MLX 0.32.3, mlx-lm 0.32.0 and mlx-vlm
-0.7.4. All three patches were reapplied and doctor checked after upgrading. A
+On October 4, the serving environment was pinned to MLX 0.32.3, mlx-lm 0.32.0
+and mlx-vlm 0.7.4. All three patches were reapplied and doctor checked after upgrading. A
 fourth patch (`04-explicit-zero-penalties`) was added on October 5; all four are
 now required.
 Nine installed chat variants returned correct short completions before and after
@@ -385,3 +433,29 @@ comparisons.
 ### October 5 policy follow-up
 
 Native context is now the default. `llm models inspect MODEL` exposes resolved metadata and source recipes. The VLM wrapper supplies omitted sampler fields, and patch 04 preserves explicit zero penalties.
+
+### Current pins
+
+`pyproject.toml` and `uv.lock` hold the Python versions this was last checked
+with: MLX 0.32.5, mlx-lm 0.32.2 and mlx-vlm 0.8.4, with all four text-server
+fixes applied. llama.cpp comes from Homebrew. The December checks used 1.1.1
+(b12977).
+
+## 9. VLM prefix reuse and new models (October 29)
+
+The core VLM wrapper enables automatic prefix caching in memory, with 7 GiB
+retained-cache budget and a 1 GiB reserve. Disk persistence is off.
+Explicit APC_ENABLED/APC_MEMORY_MAX_GB/APC_MEMORY_RESERVE_GB/APC_DISK_ENABLED
+settings override these defaults. A snapshot costs about 68 KB per token on
+Qwen3.8-27B, so the earlier 2 GiB budget stopped at about 31k tokens and every later
+request re-read the whole prompt. Above about 55k tokens, Metal headroom is the
+limit (`context_policy.compaction_tokens` in the catalog records it); a client
+should compact below that. Set APC_ENABLED=0 to compare uncached behavior.
+This applies to all clients using the canonical launcher and takes effect on
+server restart. Model switches or changed prefixes may still require prefill.
+A repeated 3,873-token Qwen prompt reused 3,872 tokens and took 0.44 seconds,
+versus 8.96 seconds uncached. This is a bounded synthetic probe, not a workload
+benchmark or full-window memory guarantee.
+
+LFM3 post-trained 1.7B sampling now follows its official model card in the
+catalog: temperature 0.1, top-k 50, repetition penalty 1.1.

@@ -2,7 +2,7 @@
 
 A local-first control plane for **serving, inventorying and benchmarking LLMs on
 Apple Silicon**. It finds the models already on disk, launches the right backend
-(`mlx_lm`, `mlx_vlm` or `llama.cpp`) on fixed loopback ports, and runs
+(`mlx_lm`, `mlx_vlm`, `llama.cpp` or an installed oMLX app) on fixed loopback ports, and runs
 reproducible speed and behavioural benchmarks against whatever is being served.
 
 Built for and measured on a single 64 GB M-series Mac. Nothing leaves the
@@ -14,7 +14,7 @@ machine: no cloud calls, telemetry or non-loopback serving.
 
 - **One serving path.** `scripts/serve_local.sh` is the only thing that starts a
   model server; the TUI, benchmarks and coding agents (opencode, pi) all borrow
-  it. Ports are fixed: `:8085` MLX, `:8080` llama.cpp.
+  it. Ports are fixed: `:8085` MLX, `:8080` llama.cpp, `:18333` oMLX.
 - **Patched `mlx_lm` server.** Four small, documented fixes
   ([patches/mlx_lm](patches/mlx_lm/README.md)): a `reasoning_content` alias,
   repetition and presence penalties, a Metal OOM shield, and respecting explicit
@@ -26,6 +26,9 @@ machine: no cloud calls, telemetry or non-loopback serving.
 - **Memory-aware benchmarking.** A supervisor stops a queue when free unified
   memory falls below a floor. Peak memory is measured as system unified memory,
   not process RSS, because MLX weights live in Metal buffers.
+- **Everyday-work benchmark.** `llm bench work` runs 15 seeded tasks (code review,
+  data reconciliation, evidence, revisions, tool workflows, a small Pi workspace)
+  against one or two local models, with blind side-by-side review sheets.
 - **Eval suite.** Tool calling, multi-step agent tasks, hard reasoning,
   grounding, long-context synthesis, needle-in-a-haystack, IFEval-style
   instruction following, and determinism. Optional dataset evals (HumanEval,
@@ -86,16 +89,37 @@ cp configs/local.example.toml configs/local.toml     # machine-only, gitignored
 ```bash
 llm serve                # model/backend picker
 llm serve qwen27         # a family's preferred variant
-llm status               # what is running on each port
+llm status               # what is running on each port, and which model
+llm use qwen27           # switch the model on a port
 llm stop --all           # stop every server started from here
+llm doctor               # runtime, serving fixes, storage, endpoints
+llm models sync          # rescan after adding or removing weights
+llm update --check       # installed versions against current releases
+llm pi sync              # preview matching settings for the Pi coding agent
 llm models inspect qwen27 --backend mlx   # resolved settings and context provenance
 ```
 
+`llm` is installed by `.venv/bin/python llm.py shortcuts sync --apply`, which writes
+small wrappers to `~/.local/bin`. Run it again if you move the checkout.
 `Local AI.command` is a double-click launcher for the same picker.
+
+### Your own models
+
+`configs/model_catalog.json` covers stock releases. To give any other model its
+own name, aliases and sampling, add it to `configs/model_catalog.local.json`,
+which Git ignores. See [docs/ADDING_MODELS.md](docs/ADDING_MODELS.md#models-only-you-use).
 
 Benchmarks:
 
+Start with [everyday work](docs/BENCHMARKS.md#everyday-work) for quality. The
+scorecard separates correct actions, format misses and interrupted requests.
+
 ```bash
+llm bench                          # interactive TUI
+llm bench work                     # 15 everyday tasks
+llm bench work --model qwen4 --compare qwen27
+llm bench challenge --fetch        # one row each from public benchmark sets
+
 # showdown: inventory → smoke → core matrix → report
 .venv/bin/python scripts/showdown_acquire.py inventory --tier all
 .venv/bin/python scripts/showdown_run.py --mode smoke --skip-context-probe --repeats 1

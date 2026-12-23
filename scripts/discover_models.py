@@ -16,7 +16,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from model_policy import resolve_policy
+from model_policy import load_catalog, resolve_policy
 from model_files import is_complete_gguf as _is_complete_gguf
 from model_files import is_complete_mlx as _is_mlx_dir
 
@@ -36,7 +36,8 @@ def _default_roots() -> list[Path]:
 
 def _load_catalog(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(path.read_text())
+        json.loads(path.read_text())
+        data = load_catalog(path)
     except FileNotFoundError:
         raise SystemExit(f"Catalog not found: {path}")
     except json.JSONDecodeError as exc:
@@ -175,6 +176,7 @@ def _family_base(family: dict[str, Any], defaults: dict[str, Any]) -> OrderedDic
             # ordering rather than by measurement. Carried for the same reason
             # as mlx_server: a re-scan would otherwise drop it.
             ("preferred", family.get("preferred", {})),
+            ("aliases", family.get("aliases", [])),
             ("spec_type", family.get("spec_type", "")),
             ("spec_draft_n_max", family.get("spec_draft_n_max", "")),
             ("gguf", []),

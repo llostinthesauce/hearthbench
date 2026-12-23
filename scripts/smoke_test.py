@@ -4,6 +4,7 @@ Smoke test: static validation of the benchmark pipeline.
 Run from repo root:
     python3 scripts/smoke_test.py
     python3 scripts/smoke_test.py --dry-run  # skip compile
+    python3 scripts/smoke_test.py --public-export  # check the local Hearthbench snapshot
 
 Validates static/dry-run integrity only. Does NOT prove real benchmark correctness.
 """
@@ -23,7 +24,10 @@ SCRIPTS_DIR = ROOT / "scripts"
 CONFIG_DIR = ROOT / "configs"
 
 EXIT = 0
-SKIP_DIRS = {"__pycache__", ".git", ".venv", "tools", "archive", ".remember", ".claude", "results", ".antigravitycli"}
+SKIP_DIRS = {
+    "__pycache__", ".git", ".venv", ".cache", "tools", "archive",
+    ".remember", ".claude", "results", ".antigravitycli", ".private",
+}
 
 
 def fail(msg: str) -> None:
@@ -411,7 +415,8 @@ def check_gitignore() -> None:
     text = gitignore.read_text()
     checks = [
         "__pycache__/", "*.pyc", ".DS_Store", "*.egg-info/",
-        "configs/models.local.json", "configs/local.toml", ".env", "tools/", "results/",
+        "configs/models.local.json", "configs/local.toml", "configs/model_catalog.local.json",
+        ".env", ".leakpatterns", ".private", "tools", "results",
     ]
     for check in checks:
         if check in text:
@@ -456,6 +461,7 @@ LEAK_ALLOWED_SUBSTRINGS = ["~/.lmstudio/models"]
 PRIVATE_ARTIFACTS = {
     Path("configs/local.toml"),
     Path("configs/models.local.json"),
+    Path("configs/model_catalog.local.json"),
     Path(".env"),
     Path(".leakpatterns"),
 }
@@ -505,7 +511,7 @@ def private_artifact_violation(relative_path: Path) -> bool:
     raw = str(relative_path)
     normalized = Path(raw[2:] if raw.startswith("./") else raw)
     return normalized in PRIVATE_ARTIFACTS or (
-        bool(normalized.parts) and normalized.parts[0] == "results"
+        bool(normalized.parts) and normalized.parts[0] in {"results", ".private"}
     )
 
 
@@ -550,6 +556,11 @@ def check_public_path_hygiene() -> None:
     if not files:
         ok("Skipped (not a git checkout) - hygiene is defined by what git tracks")
         return
+
+    if LEAK_WORDS:
+        ok(f"Checking {len(LEAK_WORDS)} personal identifier(s) from .leakpatterns")
+    else:
+        print("  NOTE: no .leakpatterns file, so personal identifiers are not checked")
 
     found = False
     for path in files:

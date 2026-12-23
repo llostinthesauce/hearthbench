@@ -46,6 +46,13 @@ def get_profile(document: dict, name: str) -> dict:
     return profile
 
 
+def output_token_cap(workload: dict, thinking: str) -> int:
+    """The generation allowance includes reasoning. The answer minimum excludes it."""
+    if thinking == "xhigh" and "xhigh_max_output_tokens" in workload:
+        return workload["xhigh_max_output_tokens"]
+    return workload.get("max_output_tokens", workload["min_output_tokens"] * 3 + 256)
+
+
 def validate_profile(profile: dict) -> list[str]:
     errors: list[str] = []
     if profile.get("leaderboard_comparable") is not False:
@@ -59,9 +66,10 @@ def validate_profile(profile: dict) -> list[str]:
                 errors.append("each workload needs a positive integer input_tokens")
             if not isinstance(workload.get("min_output_tokens"), int) or workload["min_output_tokens"] <= 0:
                 errors.append("each workload needs a positive integer min_output_tokens")
-            cap = workload.get("max_output_tokens")
-            if cap is not None and (not isinstance(cap, int) or cap < workload.get("min_output_tokens", 1)):
-                errors.append("max_output_tokens must be an integer at least min_output_tokens")
+            for key in ("max_output_tokens", "xhigh_max_output_tokens"):
+                cap = workload.get(key)
+                if cap is not None and (not isinstance(cap, int) or cap < workload.get("min_output_tokens", 1)):
+                    errors.append(f"{key} must be an integer at least min_output_tokens")
     modes = profile.get("modes")
     if not isinstance(modes, list) or not modes or any(
         not isinstance(mode.get("concurrency"), int) or mode["concurrency"] <= 0
@@ -133,7 +141,8 @@ def validate_results(profile: dict, records: list[dict]) -> list[str]:
         if endpoint.scheme != "http" or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"} or endpoint.username:
             errors.append(f"{prefix}: endpoint must be HTTP loopback")
             valid = False
-        if not isinstance(record.get("temperature"), (int, float)) or record.get("top_p") != 1 or record.get("thinking") not in {"server_default", "disabled_requested"}:
+        if (not isinstance(record.get("temperature"), (int, float)) or record.get("top_p") != 1
+                or record.get("thinking") not in {"server_default", "disabled_requested", "xhigh"}):
             errors.append(f"{prefix}: missing sampling configuration")
             valid = False
         if workload_id not in workloads or mode_id not in modes or cache_state not in cache_states:
@@ -145,7 +154,7 @@ def validate_results(profile: dict, records: list[dict]) -> list[str]:
             "concurrency": mode["concurrency"],
             "target_input_tokens": workload["input_tokens"],
             "target_min_output_tokens": workload["min_output_tokens"],
-            "max_output_tokens": workload.get("max_output_tokens", workload["min_output_tokens"] * 3 + 256),
+            "max_output_tokens": output_token_cap(workload, record.get("thinking")),
         }
         for key, expected in required_values.items():
             if record.get(key) != expected:
@@ -153,6 +162,9 @@ def validate_results(profile: dict, records: list[dict]) -> list[str]:
                 valid = False
         if record.get("status") != "ok":
             errors.append(f"{prefix}: status is not ok")
+            valid = False
+        if record.get("finish_reason") in ("length", "max_tokens"):
+            errors.append(f"{prefix}: generation truncated at the token limit")
             valid = False
         if not isinstance(record.get("prompt_tokens"), int) or not workload["input_tokens"] * 0.9 <= record["prompt_tokens"] <= workload["input_tokens"] * 1.1:
             errors.append(f"{prefix}: input outside target tolerance")

@@ -14,6 +14,7 @@ from .core import Eval
 from .datasets import gsm8k, humaneval, ifeval, mmlu_pro
 from .agentic import eval as agentic
 from .offline import determinism, grounding, ifeval_local, longctx, niah, reasoning_hard, toolcall
+from .offline import tool_diagnostics, tool_workflows
 
 EVALS: Dict[str, Eval] = {
     # -- tier 1: offline, self-generating ----------------------------------
@@ -89,6 +90,36 @@ EVALS: Dict[str, Eval] = {
         run_cases=agentic.run_cases,
         metric="task_success",
     ),
+    "tool_protocol": Eval(
+        name="tool_protocol",
+        tier=1,
+        suite="advanced_tools",
+        description="Native tool envelopes, nested arguments, and parser diagnosis",
+        build_cases=tool_diagnostics.build_cases,
+        score=toolcall.score,
+        run_cases=tool_diagnostics.run_cases,
+        metric="native_call_rate",
+    ),
+    "tool_workflows": Eval(
+        name="tool_workflows",
+        tier=1,
+        suite="advanced_tools",
+        description="Multi-turn tool workflows with state changes, recovery, and exact final reports",
+        build_cases=tool_workflows.build_cases,
+        score=toolcall.score,
+        run_cases=tool_workflows.run_cases,
+        metric="workflow_success",
+    ),
+    "tool_reasoning": Eval(
+        name="tool_reasoning",
+        tier=1,
+        suite="advanced_tools",
+        description="Paired workflow questions with the tool evidence supplied in context",
+        build_cases=tool_workflows.build_controls,
+        score=toolcall.score,
+        run_cases=tool_workflows.run_cases,
+        metric="evidence_reasoning_success",
+    ),
     # -- tier 2: public datasets, opt-in download --------------------------
     "gsm8k": Eval(
         name="gsm8k",
@@ -127,6 +158,9 @@ EVALS: Dict[str, Eval] = {
 SUMMARIZERS = {
     "niah": niah.summarize,
     "toolcall": toolcall.summarize,
+    "tool_protocol": tool_diagnostics.summarize,
+    "tool_workflows": tool_diagnostics.summarize,
+    "tool_reasoning": tool_diagnostics.summarize,
     "longctx": longctx.summarize,
     "grounding": grounding.summarize,
     "reasoning_hard": reasoning_hard.summarize,
@@ -181,7 +215,10 @@ def resolve(names: List[str]) -> List[Eval]:
         elif name == "tier1":
             selected.extend(tier1_names())
         elif name == "tier1_all":
-            selected.extend(n for n, spec in EVALS.items() if spec.tier == 1)
+            selected.extend(n for n, spec in EVALS.items() if spec.suite in {"core", "behavioral"}
+                            and spec.tier == 1)
+        elif name == "advanced_tools":
+            selected.extend(n for n, spec in EVALS.items() if spec.suite == "advanced_tools")
         elif name == "behavioral":
             selected.extend(behavioral_names())
         elif name == "tier2":
@@ -191,7 +228,7 @@ def resolve(names: List[str]) -> List[Eval]:
         else:
             raise SystemExit(
                 f"Unknown eval '{name}'. Available: {', '.join(sorted(EVALS))} "
-                f"(or tier1, tier1_all, tier2, behavioral, showdown, showdown_smoke, all)"
+                f"(or tier1, tier1_all, tier2, behavioral, advanced_tools, showdown, showdown_smoke, all)"
             )
     seen, ordered = set(), []
     for name in selected:

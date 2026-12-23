@@ -121,6 +121,27 @@ def test_external_project_check_reports_stale_model_reference(tmp_path):
     assert _codes(checks)["project.model_missing"].severity == "WARN"
 
 
+def test_external_project_can_report_its_own_model_route(tmp_path):
+    config = _config(tmp_path)
+    config["models"]["registry"].write_text(json.dumps({"_schema_version": 2, "model_families": []}))
+    weights = tmp_path / "model.gguf"
+    weights.write_bytes(b"GGUF" + b"x" * (1024 * 1024))
+    client = tmp_path / "client" / "bin"
+    client.mkdir(parents=True)
+    script = client / "route"
+    script.write_text(f"""#!/bin/sh\necho '{{"backend": "llamacpp", "path": "{weights}"}}'\n""")
+    script.chmod(0o755)
+    project = {"name": "client", "path": tmp_path / "client", "route_dir": "bin", "route_command": ["./route"]}
+    config["external_projects"] = [project]
+    assert _codes(doctor.check_external_projects(config))["project.model_route"].severity == "OK"
+
+    weights.unlink()
+    assert _codes(doctor.check_external_projects(config))["project.model_route_failed"].severity == "FAIL"
+
+    project["route_command"] = "route"
+    assert _codes(doctor.check_external_projects(config))["project.route_invalid"].severity == "FAIL"
+
+
 def test_runtime_check_names_each_missing_program():
     checks = doctor.check_runtime_commands(which=lambda _name: None)
 
@@ -130,8 +151,9 @@ def test_runtime_check_names_each_missing_program():
     assert "runtime.omlx" not in codes
 
 
-def test_default_run_excludes_retired_omlx_and_opencode_checks(tmp_path, monkeypatch):
+def test_default_run_checks_only_the_loopback_endpoint_for_optional_omlx(tmp_path, monkeypatch):
     config = _config(tmp_path)
+    config["endpoints"]["omlx"] = {"base_url": "http://127.0.0.1:18333/v1"}
     config["models"]["root"].mkdir()
     config["models"]["registry"].write_text(
         json.dumps({"_schema_version": 2, "model_families": []})
@@ -142,7 +164,7 @@ def test_default_run_excludes_retired_omlx_and_opencode_checks(tmp_path, monkeyp
 
     assert not any(code.startswith("omlx.") for code in codes)
     assert not any(code.startswith("opencode.") for code in codes)
-    assert "endpoint.omlx.loopback" not in codes
+    assert codes["endpoint.omlx.loopback"].severity == "OK"
 
 
 def test_healthy_model_registry_has_no_failure(tmp_path):

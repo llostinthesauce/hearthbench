@@ -26,7 +26,7 @@ def is_complete_mlx(path: Path) -> bool:
     if not path.is_dir() or not (path / "config.json").is_file():
         return False
     if not any((path / name).is_file() for name in (
-        "tokenizer.json", "tokenizer.model", "spiece.model", "vocab.json"
+        "tokenizer.json", "tokenizer.model", "spiece.model", "vocab.json", "tiktoken.model"
     )):
         return False
     try:

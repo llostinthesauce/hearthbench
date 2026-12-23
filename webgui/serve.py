@@ -10,13 +10,13 @@ A thin shell over machinery that already exists:
   • status       → HTTP health probes on the inference ports
   • chat / text  → a streaming proxy to :8080 (llama.cpp) / :8085 (MLX)
 
-Stdlib only, so it runs before any project virtualenv is active. Launch with
-`python3 llm.py web` or `python3 webgui/serve.py` and open the printed URL.
+Launch with `llm web` and open the printed URL.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -35,11 +35,13 @@ SERVE_SH = SCRIPTS / "serve_local.sh"
 
 sys.path.insert(0, str(SCRIPTS))
 import local_config  # noqa: E402
+import model_policy  # noqa: E402
 import model_registry  # noqa: E402  (after sys.path insert)
-import serving_lifecycle  # noqa: E402  (stdlib-only, safe before the venv)
+import serving_lifecycle  # noqa: E402
 
 # Ports the inference backends listen on (from the same ignored local config).
-LOCAL_CONFIG = local_config.load_config()
+LOCAL_CONFIG_PATH = local_config.default_config_path().resolve()
+LOCAL_CONFIG = local_config.load_config(LOCAL_CONFIG_PATH)
 MODEL_REGISTRY = Path(LOCAL_CONFIG["models"]["registry"])
 LLAMACPP_PORT = local_config.endpoint_host_port(LOCAL_CONFIG, "llamacpp")[1]
 MLX_PORT = local_config.endpoint_host_port(LOCAL_CONFIG, "mlx")[1]
@@ -56,7 +58,11 @@ BACKEND_PORT = {
     "mlx-vlm": MLX_PORT,
 }
 # Ports this GUI starts and stops; any other listener on the machine is off limits.
-MANAGED_PORTS = frozenset(BACKEND_PORT.values())
+MANAGED_PORTS = frozenset(BACKEND_PORT.values()) - {
+    1234,
+    local_config.endpoint_host_port(LOCAL_CONFIG, "lmstudio")[1],
+    local_config.endpoint_host_port(LOCAL_CONFIG, "omlx")[1],
+}
 
 
 # ---------------------------------------------------------------------------
@@ -177,8 +183,12 @@ def _kill_port(port: int) -> None:
     with _state_lock:
         if _shutting_down:
             raise ValueError("The GUI is shutting down")
+        if port not in MANAGED_PORTS:
+            raise ValueError(f"port {port} is not a model server this GUI manages")
         _stop_launched_child(port)
-        serving_lifecycle.stop(port)
+        ok, message = serving_lifecycle.stop(port, require_omlx=False)
+        if not ok:
+            raise ValueError(message)
 
 
 def _stop_launched_child(port: int) -> None:
@@ -227,6 +237,13 @@ def status() -> list[dict]:
     return rows
 
 
+def _validate_launch(cmd: list[str], env: dict[str, str]) -> None:
+    result = subprocess.run([*cmd, "--dry-run"], cwd=ROOT, env=env, capture_output=True, text=True)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError(detail or "The launcher could not validate the server command")
+
+
 def serve_model(selector: str, backend: str, no_mtp: bool = False) -> dict:
     """Validate, free the target port, then launch serve_local.sh detached.
 
@@ -242,14 +259,16 @@ def serve_model(selector: str, backend: str, no_mtp: bool = False) -> dict:
     model_path = row.get("path", "")
 
     port = port_for(backend)
-    cmd = [str(SERVE_SH), selector, "--backend", backend]
+    cmd = [str(SERVE_SH), selector, "--backend", backend, str(port)]
+    env = {**os.environ, "LOCAL_AI_CONFIG": str(LOCAL_CONFIG_PATH)}
     if no_mtp:
         cmd.append("--no-mtp")
     with _state_lock:
         if _shutting_down:
             raise ValueError("The GUI is shutting down")
+        _validate_launch(cmd, env)
         _kill_port(port)
-        child = subprocess.Popen(cmd, cwd=str(ROOT), start_new_session=True)
+        child = subprocess.Popen(cmd, cwd=ROOT, env=env, start_new_session=True)
         _CHILDREN[port] = child
         _PORT_MODEL[port] = model_path
     return {"ok": True, "port": port, "pid": child.pid, "backend": backend,
@@ -386,13 +405,21 @@ class Handler(BaseHTTPRequestHandler):
             return body
         # Fall back to the running server's own argument so the chat pane works
         # against a server started from the CLI, not only ones launched here.
-        if obj.get("model"):
+        if not isinstance(obj, dict):
             return body
-        path = _current_model(port)
-        if path:
-            obj["model"] = path
-            return json.dumps(obj).encode()
-        return body
+        model = obj.get("model") or _current_model(port)
+        if not model:
+            return body
+        fields = model_policy.required_reasoning_fields(model) if "messages" in obj else {}
+        if fields:
+            nested = obj.get("chat_template_kwargs")
+            if isinstance(nested, dict):
+                fields["chat_template_kwargs"] = {**nested, **fields["chat_template_kwargs"]}
+            obj.update(fields)
+        elif obj.get("model"):
+            return body
+        obj["model"] = model
+        return json.dumps(obj).encode()
 
     def _proxy(self, path: str, query: dict) -> None:
         """Stream a chat/completions request through to the target backend."""

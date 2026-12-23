@@ -7,22 +7,36 @@
       "apiKey": "dummy",
       "compat": {
         "supportsDeveloperRole": false,
-        "supportsReasoningEffort": false
+        "supportsReasoningEffort": true,
+        "thinkingFormat": "chat-template",
+        "chatTemplateKwargs": {
+          "reasoning_effort": {
+            "$var": "thinking.effort",
+            "omitWhenOff": true
+          },
+          "enable_thinking": {
+            "$var": "thinking.enabled"
+          }
+        }
       },
       "models": [
         {
           "id": "local-llamacpp",
           "name": "Loaded llama.cpp model",
-          "reasoning": false,
+          "reasoning": true,
           "input": [
             "text"
           ],
-          "contextWindow": 65536,
-          "maxTokens": 32768,
-          "samplingParams": {
-            "temperature": 0.7,
-            "presence_penalty": 0.2,
-            "repetition_penalty": 1.05
+          "contextWindow": 262144,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": null,
+            "xhigh": "xhigh",
+            "max": null
           }
         }
       ]
@@ -57,18 +71,14 @@
           ],
           "contextWindow": 65536,
           "maxTokens": 32768,
-          "samplingParams": {
-            "temperature": 0.7,
-            "presence_penalty": 0.2,
-            "repetition_penalty": 1.05
-          },
           "thinkingLevelMap": {
-            "minimal": "low",
-            "low": "low",
-            "medium": "medium",
-            "high": "medium",
-            "xhigh": "medium",
-            "max": "medium"
+            "off": null,
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": null,
+            "xhigh": "xhigh",
+            "max": null
           }
         }
       ]
@@ -102,18 +112,14 @@
           ],
           "contextWindow": 131072,
           "maxTokens": 16384,
-          "samplingParams": {
-            "temperature": 0.7,
-            "presence_penalty": 0.2,
-            "repetition_penalty": 1.05
-          },
           "thinkingLevelMap": {
-            "minimal": "low",
-            "low": "low",
-            "medium": "medium",
-            "high": "medium",
-            "xhigh": "medium",
-            "max": "medium"
+            "off": null,
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": null,
+            "xhigh": "xhigh",
+            "max": null
           }
         }
       ]

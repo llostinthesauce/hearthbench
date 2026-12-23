@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hearthbench"
 version = "0.1.0"
-description = "Private local model discovery, serving, diagnostics, and benchmarking"
+description = "Local model discovery, serving, diagnostics, and benchmarking on Apple Silicon"
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "certifi>=2026.7.22,<2027",
-  "mlx==0.32.3",
-  "mlx-lm==0.32.0",
-  "mlx-vlm==0.7.4",
+  "mlx==0.32.5",
+  "mlx-lm==0.32.2",
+  "mlx-vlm==0.8.4",
   "psutil>=5.9,<8",
   "questionary>=2,<3",
   "requests>=2,<3",

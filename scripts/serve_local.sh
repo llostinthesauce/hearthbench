@@ -13,6 +13,7 @@ set -e
 #   mlx       mlx_lm.server     — MLX text; KV experiments retain the VLM route.
 #   mlx-kv    mlx_vlm.server    — MLX + KV cache q8 turboquant.
 #   mlx-vlm   mlx_vlm.server    — MLX vision tower.
+#   omlx      oMLX.app bundled CLI — serve its catalog on demand.
 #
 # MTP (Multi-Token Prediction) has two on-disk shapes, both auto-detected:
 #   self-speculative / embedded head  (Qwen3.6-35B-A3B-MTP): bare --spec-type draft-mtp
@@ -25,9 +26,21 @@ set -e
 # Gemma ~0.58 draft acceptance). This is unrelated to the MLX mlx-kv backend.
 # ==========================================
 
+# An explicit config path is relative to the caller, even though model policy
+# and the server itself run from the core directory.
+if [[ -n "${LOCAL_AI_CONFIG:-}" ]]; then
+    case "$LOCAL_AI_CONFIG" in
+        '~/'*) LOCAL_AI_CONFIG="$HOME/${LOCAL_AI_CONFIG:2}" ;;
+        /*) ;;
+        *) LOCAL_AI_CONFIG="$PWD/$LOCAL_AI_CONFIG" ;;
+    esac
+else
+    LOCAL_AI_CONFIG="$(cd "$(dirname "$0")/.." && pwd)/configs/local.toml"
+fi
+export LOCAL_AI_CONFIG
 cd "$(dirname "$0")/.."
 
-# The core .venv is the only interpreter that serves models (docs/SERVING.md §6).
+# The core .venv owns launcher policy and serves direct MLX (docs/SERVING.md §6).
 # Client environments can put a different Python and MLX version on PATH.
 PYTHON_BIN=".venv/bin/python3"
 if [[ ! -x "$PYTHON_BIN" ]]; then
@@ -38,7 +51,7 @@ fi
 
 # One source of truth for machine paths and default endpoints. LOCAL_AI_CONFIG
 # lets tests and alternate machines select a different ignored TOML file.
-LOCAL_CONFIG_ENV=$("$PYTHON_BIN" scripts/local_config.py --config "${LOCAL_AI_CONFIG:-configs/local.toml}" shell)
+LOCAL_CONFIG_ENV=$("$PYTHON_BIN" scripts/local_config.py --config "$LOCAL_AI_CONFIG" shell)
 eval "$LOCAL_CONFIG_ENV"
 
 PORT=""
@@ -46,6 +59,7 @@ HOST=""
 BACKEND="llamacpp"
 BACKEND_EXPLICIT=0
 DRY_RUN=0
+REPLACE_MANAGED=0
 FORCE_NO_MTP=0
 # Experiment overrides. All empty by default: with none of them passed, every
 # command this script builds is byte-identical to what it built before they
@@ -61,10 +75,12 @@ REASONING_EFFORT_OVERRIDE=""
 FATAL_WORKER=0
 ALLOW_UNPATCHED=0
 EMBEDDING=0
-MODEL_ARG="$1"
+MODEL_ARG=""
+LLAMA_BINARY_OVERRIDE="${MODEL_SERVER_BINARY:-}"
 
 usage() {
     echo "Usage: $0 <model_alias_or_path> [port] [--backend <llamacpp|mlx|mlx-kv|mlx-vlm>] [--host <host>] [--dry-run] [--no-mtp] [--fatal-worker] [--allow-unpatched]"
+    echo "       $0 --backend omlx [port] [--host 127.0.0.1] [--dry-run]"
     echo "              [--ctx <tokens>] [--kv-bits <n>] [--kv-scheme <uniform|turboquant>]"
     echo "              [--kv-type <f16|q8_0|q5_1|q4_0>] [--draft-model <path>] [--draft-kind <mtp|dflash|eagle3>]"
     echo ""
@@ -82,7 +98,7 @@ usage() {
     echo " Otherwise → llamacpp (default)"
     echo ""
     echo "Experiment overrides (all optional; omitting them preserves the default commands):"
-    echo " --embedding     Qwen3 GGUF embedding mode: last pooling, native context, /v1/embeddings."
+    echo " --embedding     Qwen3 GGUF embeddings with last-token pooling and 32768 default context."
     echo " --ctx N         context size. llama.cpp -c; informational on MLX."
     echo " --kv-bits N     MLX KV cache bit depth. Implies mlx_vlm.server (launcher preserves mlx_vlm experiment routing)."
     echo "                 --kv-bits 0 serves under mlx_vlm with a NATIVE KV cache, which is the"
@@ -93,13 +109,13 @@ usage() {
     echo "                 pass f16 for a llama.cpp KV-native baseline."
     echo " --draft-model P speculative draft head. llama.cpp --spec-draft-model, MLX --draft-model."
     echo " --draft-kind K  mtp|dflash|eagle3 (mlx_vlm only; llama.cpp uses --spec-type)."
-    echo " --fatal-worker  exit the process if mlx_lm's generation thread dies, instead of"
+    echo " --fatal-worker  exit the process if the MLX generation thread dies, instead of"
     echo "                 leaving a reachable server that can never complete a request."
-    echo "                 mlx_lm guard only; skipped with a diagnostic on mlx_vlm."
     echo " --allow-unpatched  serve an mlx_lm runtime that is missing its local fixes"
     echo "                 (patches/mlx_lm/). Refused by default; for measuring upstream on purpose."
     echo " --thinking V    on|off. Overrides the registry's enable_thinking for this launch."
     echo " --reasoning-effort E  low|medium|... Overrides the registry's reasoning_effort."
+    echo "                 Qwen4 and stock Qwen3.8-27B always use thinking on with xhigh effort."
     echo "                 Both must be flags, not environment variables: the registry"
     echo "                 resolution step assigns MODEL_ENABLE_THINKING and would clobber them."
     echo ""
@@ -109,11 +125,11 @@ usage() {
     exit 1
 }
 
-if [[ -z "$MODEL_ARG" ]]; then
-    usage
+if [[ $# -gt 0 && "$1" != --* ]]; then
+    MODEL_ARG="$1"
+    shift
 fi
 
-shift
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --embedding)
@@ -128,6 +144,10 @@ while [[ $# -gt 0 ]]; do
         --host)
             HOST="$2"
             shift 2
+            ;;
+        --replace-managed)
+            REPLACE_MANAGED=1
+            shift
             ;;
         --dry-run)
             DRY_RUN=1
@@ -188,6 +208,48 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+launch_server() {
+    # This runs only after the chosen backend has built and validated its
+    # command, including local model files and runtime dependencies.
+    exec "$PYTHON_BIN" scripts/serving_lifecycle.py "$BACKEND" "$PORT"         "$LOCAL_LMSTUDIO_PORT" "$REPLACE_MANAGED" "$@"
+}
+
+if [[ "$BACKEND" == "omlx" ]]; then
+    if [[ -n "$MODEL_ARG" ]]; then
+        echo "ERROR: oMLX serves its configured catalog. Start it without a model and choose the model in the client." >&2
+        exit 1
+    fi
+    if [[ "$FORCE_NO_MTP$FATAL_WORKER$ALLOW_UNPATCHED$EMBEDDING" != "0000" ||
+          -n "$CTX_OVERRIDE$KV_BITS_OVERRIDE$KV_SCHEME_OVERRIDE$KV_TYPE_OVERRIDE$DRAFT_MODEL_OVERRIDE$DRAFT_KIND_OVERRIDE$THINKING_OVERRIDE$REASONING_EFFORT_OVERRIDE" ]]; then
+        echo "ERROR: Configure oMLX model settings in its app or model_settings.json. Use request settings for thinking overrides." >&2
+        exit 1
+    fi
+    HOST="${HOST:-$LOCAL_OMLX_HOST}"
+    PORT="${PORT:-$LOCAL_OMLX_PORT}"
+    if [[ "$HOST" != "127.0.0.1" || ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+        echo "ERROR: oMLX requires 127.0.0.1 and a valid TCP port." >&2
+        exit 1
+    fi
+    if [[ ! -x "$LOCAL_OMLX_BINARY" || ! -f "$LOCAL_OMLX_BASE_PATH/settings.json" ]]; then
+        echo "ERROR: oMLX needs its installed app CLI ($LOCAL_OMLX_BINARY) and settings in $LOCAL_OMLX_BASE_PATH." >&2
+        exit 1
+    fi
+    # The oMLX CLI persists --host/--port to settings.json. Environment
+    # overrides keep an isolated benchmark port from changing the saved port.
+    OMLX_COMMAND=(env OMLX_HOST="$HOST" OMLX_PORT="$PORT" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+        "$LOCAL_OMLX_BINARY" serve --base-path "$LOCAL_OMLX_BASE_PATH")
+    if [[ "$DRY_RUN" == "1" ]]; then
+        printf ' %q' "${OMLX_COMMAND[@]}"
+        printf '\n'
+        exit 0
+    fi
+    launch_server "${OMLX_COMMAND[@]}"
+fi
+
+if [[ -z "$MODEL_ARG" ]]; then
+    usage
+fi
+
 # Expand ~ and environment-variable path notation without executing selector
 # text as shell code. Aliases remain unchanged and are resolved below.
 MODEL_ARG_PATH=$("$PYTHON_BIN" -c 'import os, sys; print(os.path.expandvars(os.path.expanduser(sys.argv[1])))' "$MODEL_ARG")
@@ -227,6 +289,11 @@ if [[ -z "$PORT" ]]; then
     fi
 fi
 
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+    echo "ERROR: invalid TCP port: $PORT" >&2
+    exit 1
+fi
+
 # The registry catalogs all MLX models under backend "mlx"; ask it that way.
 RESOLVE_BACKEND="$BACKEND"
 [[ "$RESOLVE_BACKEND" == "mlx-vlm" || "$RESOLVE_BACKEND" == "mlx-kv" ]] && RESOLVE_BACKEND="mlx"
@@ -258,10 +325,13 @@ except ValueError as exc:
 
 # Resolve exact-path policy too: explicit paths and newly discovered models use
 # the same installed metadata and architecture routing as family selectors.
-POLICY_ENV=$("$PYTHON_BIN" - "$MODEL_ARG" "$RESOLVE_BACKEND" "$THINKING_OVERRIDE" <<'PY_POLICY'
+POLICY_ENV=$(MODEL_SERVER_BINARY="$LLAMA_BINARY_OVERRIDE" "$PYTHON_BIN" - \
+    "$MODEL_ARG" "$RESOLVE_BACKEND" "$THINKING_OVERRIDE" "$LOCAL_AI_CONFIG" "${MODEL_SERVER_BINARY:-}" "$DRY_RUN" "$EMBEDDING" <<'PY_POLICY'
 import sys, shlex
+from pathlib import Path
 sys.path.insert(0, "scripts")
-from model_policy import resolve_policy
+from local_config import llamacpp_model_settings, llamacpp_server_binary, load_config
+from model_policy import pinned_chat_template, resolve_policy
 policy = resolve_policy(sys.argv[1], sys.argv[2])
 sampling = policy["sampling"]
 if sys.argv[3].lower() in {"1", "true", "yes", "on"}:
@@ -269,6 +339,19 @@ if sys.argv[3].lower() in {"1", "true", "yes", "on"}:
 for key, value in sampling.items():
     print("MODEL_" + key.upper() + "=" + shlex.quote(str(value)))
 print("MODEL_MLX_SERVER=" + shlex.quote(policy["mlx_server"]))
+print("REQUIRED_EFFORT=" + shlex.quote(policy["required_reasoning_effort"] or ""))
+if sys.argv[2] == "llamacpp":
+    if policy["required_reasoning_effort"] and sys.argv[7] != "1":
+        try:
+            template = pinned_chat_template(Path(sys.argv[1]), policy["required_reasoning_effort"],
+                                            dry_run=sys.argv[6] == "1")
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f"Cannot enforce required reasoning mode: {exc}")
+        print("PINNED_TEMPLATE=" + shlex.quote(str(template)))
+    config = load_config(Path(sys.argv[4]))
+    settings = llamacpp_model_settings(config, policy["family_id"])
+    print("LOCAL_MODEL_LLAMA_BINARY=" + shlex.quote(str(llamacpp_server_binary(config, policy["family_id"], sys.argv[5]) or "")))
+    print("LOCAL_MODEL_LLAMA_CONTEXT=" + str(settings.get("context_tokens", 0)))
 PY_POLICY
 )
 eval "$POLICY_ENV"
@@ -288,7 +371,7 @@ ENABLE_THINKING="${MODEL_ENABLE_THINKING:-}"
 REASONING_EFFORT="${MODEL_REASONING_EFFORT:-}"
 REASONING_BUDGET="${MODEL_REASONING_BUDGET:-}"
 
-# Explicit flags win over the registry. They have to be applied HERE, after the
+# Explicit flags win over ordinary defaults. They have to be applied HERE, after the
 # `eval "$RESOLVED_ENV"` above, because that eval assigns MODEL_ENABLE_THINKING
 # from the catalog and so overwrites any value the caller exported. An
 # experiment that varies reasoning mode by exporting the environment variable
@@ -299,6 +382,11 @@ if [[ -n "$THINKING_OVERRIDE" ]]; then
 fi
 if [[ -n "$REASONING_EFFORT_OVERRIDE" ]]; then
     REASONING_EFFORT="$REASONING_EFFORT_OVERRIDE"
+fi
+if [[ -n "$REQUIRED_EFFORT" ]]; then
+    ENABLE_THINKING=on
+    REASONING_EFFORT="$REQUIRED_EFFORT"
+    REASONING_BUDGET=""
 fi
 
 if [[ -n "$REPETITION_PENALTY" && "$REPETITION_PENALTY" != "0" && "$REPETITION_PENALTY" != "0.0" ]]; then
@@ -326,30 +414,28 @@ case "$BACKEND" in
         fi
 
         # llama.cpp -c 0 requests the model's native training context.
-        CTX_SIZE="0"
+        CTX_SIZE="$LOCAL_MODEL_LLAMA_CONTEXT"
         [[ -n "$CTX_OVERRIDE" ]] && CTX_SIZE="$CTX_OVERRIDE"
 
         echo " Context: $CTX_SIZE"
         echo ""
 
-        LLAMA_SERVER_BIN="${MODEL_SERVER_BINARY:-}"
-        if [[ -z "$LLAMA_SERVER_BIN" ]]; then
-            LLAMA_SERVER_BIN="$(command -v llama-server || true)"
-        fi
+        LLAMA_SERVER_BIN="$LOCAL_MODEL_LLAMA_BINARY"
 
         if [[ -z "$LLAMA_SERVER_BIN" || ! -x "$LLAMA_SERVER_BIN" ]]; then
-            echo "ERROR: llama-server not found. Install via: brew install llama.cpp"
+            echo "ERROR: llama-server is missing or not executable: ${LLAMA_SERVER_BIN:-not found on PATH}." >&2
             exit 1
         fi
 
         # Do NOT blanket-force a chat template. GGUFs that carry their own
         # embedded template (the gemma-4-26B QAT GGUF uses a <|turn>/<|channel>
         # thinking format) are corrupted by an override — forcing gemma2 made the
-        # model emit garbage ("9b 9b 9b…"). Only honour an explicit registry
-        # template (MODEL_CHAT_TEMPLATE) below; otherwise let llama.cpp use the
-        # GGUF's embedded template.
+        # model emit garbage ("9b 9b 9b…"). A pinned template is the embedded
+        # one with the required reasoning inputs set before rendering.
         EXTRA_ARGS=()
-        if [[ -n "${MODEL_CHAT_TEMPLATE:-}" ]]; then
+        if [[ -n "$REQUIRED_EFFORT" && "$EMBEDDING" != "1" ]]; then
+            EXTRA_ARGS=("--chat-template-file" "$PINNED_TEMPLATE")
+        elif [[ -n "${MODEL_CHAT_TEMPLATE:-}" ]]; then
             TEMPLATE_LC="$(printf '%s' "$MODEL_CHAT_TEMPLATE" | tr '[:upper:]' '[:lower:]')"
             if [[ "$TEMPLATE_LC" == "chatml" ]]; then
                 echo "ERROR: Refusing to force --chat-template chatml. Qwen/Granite GGUF models carry embedded templates." >&2
@@ -487,7 +573,7 @@ case "$BACKEND" in
         fi
 
         # Replace the wrapper shell so callers can signal the actual server.
-        exec "${CMD[@]}"
+        launch_server "${CMD[@]}"
         ;;
 
     mlx|mlx-vlm|mlx-kv)
@@ -543,11 +629,16 @@ case "$BACKEND" in
             if [[ -n "$REPETITION_PENALTY" && "$REPETITION_PENALTY" != "0" && "$REPETITION_PENALTY" != "0.0" ]]; then
                 MLX_SAMPLING_ARGS+=(--repetition-penalty "$REPETITION_PENALTY" --presence-penalty "$PRESENCE_PENALTY" --repetition-context-size "$REPETITION_CONTEXT_SIZE" --presence-context-size "$REPETITION_CONTEXT_SIZE")
             fi
-            if [[ -n "$REASONING_EFFORT" ]]; then
+            # Boolean-only templates (Gemma) have no Qwen reasoning effort.
+            # Do not drop an explicit --thinking switch just because effort is absent.
+            if [[ -n "$ENABLE_THINKING" || -n "$REASONING_EFFORT" ]]; then
                 REASONING_JSON=$("$PYTHON_BIN" -c '
 import json, sys
 enabled = sys.argv[1].lower() in {"1", "true", "yes", "on"}
-print(json.dumps({"enable_thinking": enabled, "reasoning_effort": sys.argv[2]}))
+kwargs = {"enable_thinking": enabled}
+if sys.argv[2]:
+    kwargs["reasoning_effort"] = sys.argv[2]
+print(json.dumps(kwargs))
 ' "$ENABLE_THINKING" "$REASONING_EFFORT")
                 MLX_SAMPLING_ARGS+=(--chat-template-args "$REASONING_JSON")
             fi
@@ -597,13 +688,11 @@ print(json.dumps({"enable_thinking": enabled, "reasoning_effort": sys.argv[2]}))
         MLX_MAX_TOKENS_ARG=(--max-tokens "$MLX_MAX_TOKENS")
         echo " Max tokens: $MLX_MAX_TOKENS"
         echo ""
-        # --fatal-worker routes through a core wrapper that exits when mlx_lm's
-        # generation thread dies, instead of leaving a reachable server that can
-        # never complete a request. It replaces the console script, so it is
-        # checked before the normal resolution order below.
-        if [[ "$FATAL_WORKER" == "1" && "$MLX_SERVER" != "mlx_lm" ]]; then
-            echo " Note: --fatal-worker skipped for ${MLX_SERVER}.server; the mlx_lm thread guard does not apply."
-        fi
+        # --fatal-worker exits when the generation thread dies, instead of leaving
+        # a reachable server that can never complete a request. For mlx_lm a core
+        # wrapper replaces the console script, so it is checked before the normal
+        # resolution order below. mlx_vlm already runs through a core wrapper,
+        # which installs the same hook.
         if [[ "$FATAL_WORKER" == "1" && "$MLX_SERVER" == "mlx_lm" ]]; then
             GUARD="$(cd "$(dirname "$0")" && pwd)/mlx_server_guard.py"
             if [[ ! -f "$GUARD" ]]; then
@@ -618,7 +707,7 @@ print(json.dumps({"enable_thinking": enabled, "reasoning_effort": sys.argv[2]}))
                 printf '\n'
                 exit 0
             fi
-            exec "${CMD[@]}"
+            launch_server "${CMD[@]}"
         fi
 
         # The server comes from the core venv or not at all: a PATH lookup here
@@ -632,6 +721,10 @@ print(json.dumps({"enable_thinking": enabled, "reasoning_effort": sys.argv[2]}))
         SERVER_COMMAND=("$VENV_SERVER")
         if [[ "$MLX_SERVER" == "mlx_vlm" ]]; then
             SERVER_COMMAND=("$PYTHON_BIN" scripts/mlx_vlm_server.py)
+            if [[ "$FATAL_WORKER" == "1" ]]; then
+                echo " Supervision: generation-worker failures are fatal"
+                SERVER_COMMAND+=(--fatal-worker)
+            fi
         fi
         CMD=("${MLX_ENV[@]}" "${SERVER_COMMAND[@]}" --model "$MODEL_PATH" --host "$HOST" --port "$PORT" "${MLX_MAX_TOKENS_ARG[@]}" "${MLX_SAMPLING_ARGS[@]}" "${KV_ARGS[@]}")
         if [[ "$DRY_RUN" == "1" ]]; then
@@ -640,11 +733,11 @@ print(json.dumps({"enable_thinking": enabled, "reasoning_effort": sys.argv[2]}))
             printf '\n'
             exit 0
         fi
-        exec "${CMD[@]}"
+        launch_server "${CMD[@]}"
         ;;
 
     *)
-        echo "ERROR: Unknown backend '$BACKEND'. Use: llamacpp, mlx, mlx-kv, or mlx-vlm"
+        echo "ERROR: Unknown backend '$BACKEND'. Use: llamacpp, mlx, mlx-kv, mlx-vlm, or omlx"
         exit 1
         ;;
 esac

@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts" / "mlx_server_guard.py"
+VLM_WRAPPER = ROOT / "scripts" / "mlx_vlm_server.py"
 SERVE = ROOT / "scripts" / "serve_local.sh"
 
 
@@ -104,10 +105,75 @@ def test_the_flag_routes_through_the_guard(launcher_env):
     assert "HF_HUB_OFFLINE=1" in command
 
 
-def test_the_flag_is_skipped_on_mlx_vlm(launcher_env):
-    """The guard runs `mlx_lm.server`; claiming to guard mlx_vlm would lie."""
+def test_the_flag_reaches_the_mlx_vlm_wrapper(launcher_env):
+    """Models pinned to mlx_vlm get the guard through the core's own wrapper."""
     result = _dry_run(launcher_env, "fixture", "--backend", "mlx-vlm", "--fatal-worker")
-    assert result.returncode == 0
-    assert "--fatal-worker skipped" in result.stdout
-    assert "mlx_vlm_server.py" in result.stdout
+    assert result.returncode == 0, result.stderr
+    assert "generation-worker failures are fatal" in result.stdout
+    assert "skipped" not in result.stdout
+    assert "mlx_vlm_server.py --fatal-worker" in result.stdout
     assert "mlx_server_guard.py" not in result.stdout
+
+
+def test_omitting_the_flag_leaves_the_mlx_vlm_command_unchanged(launcher_env):
+    plain = _dry_run(launcher_env, "fixture", "--backend", "mlx-vlm")
+    assert plain.returncode == 0, plain.stderr
+    assert "mlx_vlm_server.py" in plain.stdout
+    assert "--fatal-worker" not in plain.stdout
+    assert "generation-worker failures are fatal" not in plain.stdout
+
+
+def _run_vlm_wrapper(tmp_path, *args, worker="_run"):
+    """Run the real wrapper over a stand-in `mlx_vlm` whose thread fails."""
+    server = tmp_path / "mlx_vlm" / "server"
+    server.mkdir(parents=True)
+    (tmp_path / "mlx_vlm" / "__init__.py").write_text("")
+    (server / "__init__.py").write_text("app = None\n")
+    (server / "generation.py").write_text(
+        f"def {worker}():\n"
+        '    raise RuntimeError("synthetic generation failure")\n'
+    )
+    (server / "cli.py").write_text(
+        "import sys, threading, time\n"
+        "from . import generation\n"
+        "def main():\n"
+        '    print("argv", " ".join(sys.argv[1:]), flush=True)\n'
+        f"    t = threading.Thread(target=generation.{worker})\n"
+        "    t.start(); t.join()\n"
+        "    time.sleep(0.2)\n"
+        '    print("server still alive", flush=True)\n'
+    )
+    return subprocess.run(
+        [sys.executable, str(VLM_WRAPPER), *args, "--model", "synthetic/model"],
+        env=dict(os.environ, PYTHONPATH=str(tmp_path)),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_a_dead_mlx_vlm_worker_terminates_the_process(tmp_path):
+    result = _run_vlm_wrapper(tmp_path, "--fatal-worker")
+    assert result.returncode == 1, result.stderr
+    assert "synthetic generation failure" in result.stderr
+    assert "generation worker crashed" in result.stderr
+    assert "server still alive" not in result.stdout
+
+
+def test_the_wrapper_hides_the_flag_from_upstream(tmp_path):
+    """Upstream's argument parser rejects anything it does not know."""
+    result = _run_vlm_wrapper(tmp_path, "--fatal-worker")
+    assert "argv --model synthetic/model" in result.stdout
+
+
+def test_an_unrelated_mlx_vlm_thread_is_not_fatal(tmp_path):
+    result = _run_vlm_wrapper(tmp_path, "--fatal-worker", worker="_writer_loop")
+    assert result.returncode == 0, result.stderr
+    assert "server still alive" in result.stdout
+    assert "generation worker crashed" not in result.stderr
+
+
+def test_without_the_flag_a_dead_mlx_vlm_worker_stays_as_it_was(tmp_path):
+    result = _run_vlm_wrapper(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "server still alive" in result.stdout

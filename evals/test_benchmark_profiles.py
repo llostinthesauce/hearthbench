@@ -31,6 +31,11 @@ def test_output_cap_cannot_be_smaller_than_required_answer():
     assert any("max_output_tokens" in error for error in bp.validate_profile(profile))
 
 
+def test_xhigh_generation_headroom_is_independent_of_output_target():
+    for profile in _profiles()["profiles"].values():
+        assert all(bp.output_token_cap(w, "xhigh") == 65536 for w in profile["workloads"])
+
+
 def test_profile_requires_latency_throughput_memory_and_cache_metrics():
     profile = bp.get_profile(_profiles(), "aa_local_full")
     required = {
@@ -189,6 +194,13 @@ def test_result_validator_requires_every_profile_cell_and_real_sample_count():
 
     errors = bp.validate_results(profile, rows[:-1])
     assert any("needs 2 successful samples" in error for error in errors)
+
+
+def test_speed_validator_rejects_legacy_success_after_length_stop():
+    profile = bp.get_profile(_profiles(), "aa_local_smoke")
+    rows = _profile_result_rows(profile)
+    rows[0]["finish_reason"] = "length"
+    assert any("truncated" in err for err in bp.validate_results(profile, rows))
 
 
 def test_result_validator_rejects_unlabeled_missing_metrics_and_underfilled_output():

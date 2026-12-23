@@ -8,14 +8,18 @@ family recipe. This module imports only the standard library.
 
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 import os
 import re
 import struct
+import tempfile
 from pathlib import Path
 from typing import Any
 
 CATALOG = Path(__file__).resolve().parents[1] / "configs/model_catalog.json"
+# Optional, git-ignored: families, aliases and recipes for this machine only.
+LOCAL_CATALOG = CATALOG.with_name("model_catalog.local.json")
 SAMPLING_KEYS = (
     "temperature",
     "top_p",
@@ -39,12 +43,61 @@ NEUTRAL = dict(
 )
 
 
+def required_reasoning_effort(model: str) -> str | None:
+    """Match served Qwen4 and stock Qwen3.8-27B names or aliases."""
+    name = Path(str(model)).name
+    if re.match(r"^qwen[-_]?4(?:exp)?(?:$|[-_.:\s])", name, re.IGNORECASE):
+        return "xhigh"
+    if name.lower() == "qwen27":
+        return "xhigh"
+    if re.fullmatch(
+        r"qwen3[._-]8[-_]27b(?:[-_](?:gguf|mlx|oq\d+[a-z]?|optiq|[2-8]bit"
+        r"|[iq]+\d[A-Z0-9_]*|bf16|f16|f32))*?(?:\.gguf)?",
+        name,
+        re.IGNORECASE,
+    ):
+        return "xhigh"
+    return None
+
+
+def required_reasoning_fields(model: str) -> dict[str, Any]:
+    """Send the same required mode to OpenAI and chat-template consumers."""
+    effort = required_reasoning_effort(model)
+    if not effort:
+        return {}
+    fields = {"enable_thinking": True, "reasoning_effort": effort}
+    return {**fields, "chat_template_kwargs": fields}
+
+
 def _json(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text())
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def load_catalog(path: Path = CATALOG) -> dict[str, Any]:
+    """Return a catalog, with the machine-local one layered over the shipped one.
+
+    Local families come first because matching is first-match-wins, and a local
+    family replaces a shipped family with the same id. A broken local file is an
+    error: ignoring it would silently serve its models under another family.
+    """
+    catalog = _json(path)
+    if path != CATALOG or not LOCAL_CATALOG.is_file():
+        return catalog
+    try:
+        local = json.loads(LOCAL_CATALOG.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {LOCAL_CATALOG.name}: {exc}") from exc
+    if not isinstance(local, dict) or local.get("_schema_version") != 1:
+        raise ValueError(f"{LOCAL_CATALOG.name} must be an object with _schema_version 1")
+    families = local.get("model_families", [])
+    ids = {family["id"] for family in families}
+    shipped = [f for f in catalog.get("model_families", []) if f.get("id") not in ids]
+    recipes = {**catalog.get("sampling_recipes", {}), **local.get("sampling_recipes", {})}
+    return {**catalog, "model_families": [*families, *shipped], "sampling_recipes": recipes}
 
 
 def match_family(path: Path, backend: str, catalog: dict[str, Any]) -> dict[str, Any]:
@@ -55,7 +108,7 @@ def match_family(path: Path, backend: str, catalog: dict[str, Any]) -> dict[str,
     return {}
 
 
-def _gguf(path: Path) -> dict[str, Any]:
+def _gguf(path: Path, *, include_template: bool = False) -> dict[str, Any]:
     """Read only GGUF v2/v3 metadata; skip tokenizer arrays and all tensors.
 
     Bounded lengths and recursion reject malformed files rather than allocating
@@ -131,11 +184,38 @@ def _gguf(path: Path) -> dict[str, Any]:
         for _ in range(count):
             key = string(True)
             kind = number("I")
-            keep = key == "general.architecture" or key.endswith(".context_length")
+            keep = (key == "general.architecture" or key.endswith(".context_length")
+                    or (include_template and key == "tokenizer.chat_template"))
             parsed = value(kind, keep)
             if keep:
                 result[key] = parsed
         return result
+
+
+def pinned_chat_template(path: Path, effort: str, *, dry_run: bool = False) -> Path:
+    """Keep the model's own Jinja, pinning only the two effort inputs.
+
+    llama.cpp accepts per-request overrides of both server flags. Set these
+    values inside the template so even clients that use generic IDs render
+    the same prompt. Cache by content so concurrent launches and restarts
+    always get the template from the correct artifact.
+    """
+    template = _gguf(path, include_template=True).get("tokenizer.chat_template")
+    if not isinstance(template, str) or "reasoning_effort" not in template:
+        raise ValueError(f"Missing reasoning-aware GGUF chat template in {path.name}")
+    preamble = ("{%- set enable_thinking = true -%}"
+                "{%- set reasoning_effort = " + json.dumps(effort) + " -%}")
+    content = (preamble + template).encode()
+    # Sandboxed clients can point this at their own writable cache root.
+    cache = Path(os.getenv("XDG_CACHE_HOME") or CATALOG.parents[1] / ".cache") / "chat-templates"
+    target = cache / (hashlib.sha256(content).hexdigest() + ".jinja")
+    if not dry_run:
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache) as staging:
+            source = Path(staging) / target.name
+            source.write_bytes(content)
+            source.replace(target)
+    return target
 
 
 def resolve_policy(
@@ -147,7 +227,7 @@ def resolve_policy(
         backend = "mlx"
     if backend not in ("mlx", "llamacpp"):
         raise ValueError(f"Unsupported backend: {backend}")
-    catalog = _json(catalog_path)
+    catalog = load_catalog(catalog_path)
     family = match_family(path, backend, catalog)
     config = _json(path / "config.json") if backend == "mlx" else {}
     generation = _json(path / "generation_config.json") if backend == "mlx" else {}
@@ -194,7 +274,14 @@ def resolve_policy(
     sampling.update(overrides)
     sources.update({key: "catalog_local_tuning" for key in overrides})
     recipes = catalog.get("sampling_recipes", {})
+    required_effort = (required_reasoning_effort(family.get("family", ""))
+                       or required_reasoning_effort(model_type or "")
+                       or required_reasoning_effort(path.name))
+    if family.get("id") == "qwen3_27b_dense" and re.search(r"Qwen3\.8-27B\b", path.name, re.I):
+        required_effort = required_reasoning_effort("qwen27")
     recipe_id = family.get("sampling_recipe")
+    if required_effort:
+        recipe_id = family.get("sampling_modes", {}).get("thinking", recipe_id)
     recipe = recipes.get(recipe_id, {})
     sampling.update(recipe.get("sampling", {}))
     sources.update(
@@ -203,6 +290,11 @@ def resolve_policy(
             for key in recipe.get("sampling", {})
         }
     )
+    if required_effort:
+        sampling.update(enable_thinking=True, reasoning_effort=required_effort)
+        sampling.pop("reasoning_budget", None)
+        sources.pop("reasoning_budget", None)
+        sources.update(enable_thinking="local_required_mode", reasoning_effort="local_required_mode")
     context = {"default": "native", "recommended_tokens": None, "verified_tokens": None}
     context.update(family.get("context_policy", {}))
     modalities = ["text"]
@@ -225,6 +317,7 @@ def resolve_policy(
         or re.sub(r"[^a-z0-9]+", "_", path.stem.lower()).strip("_"),
         "family": family.get("family", "custom"),
         "model_type": model_type,
+        "required_reasoning_effort": required_effort,
         "declared_context": declared,
         "context_policy": context,
         "sampling": sampling,
@@ -272,10 +365,17 @@ def resolve_policy(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model_path")
+    parser.add_argument("--serving", action="store_true",
+                        help="Include the machine's default GGUF context allocation for local clients")
     parser.add_argument("--backend", choices=["mlx", "llamacpp", "mlx-vlm", "mlx-kv"])
     args = parser.parse_args()
     try:
         result = resolve_policy(args.model_path, args.backend)
+        if args.serving and (args.backend == "llamacpp" or
+                             (not args.backend and args.model_path.lower().endswith(".gguf"))):
+            from local_config import llamacpp_model_settings, load_config
+            settings = llamacpp_model_settings(load_config(), result["family_id"])
+            result["context_policy"]["serving_tokens"] = settings.get("context_tokens") or None
     except ValueError as exc:
         parser.exit(2, str(exc) + "\n")
     print(json.dumps(result, sort_keys=True))

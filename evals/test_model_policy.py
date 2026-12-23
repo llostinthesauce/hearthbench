@@ -14,6 +14,21 @@ def policy(path, backend=None):
     return resolve_policy(path, backend)
 
 
+def test_serving_policy_reports_machine_allocation_only_on_request(tmp_path, monkeypatch, capsys):
+    import model_policy
+
+    model = tmp_path / "Qwen4-35B-A3B-Q4_K_M.gguf"
+    model.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
+    config = tmp_path / "local.toml"
+    config.write_text("[serving.llamacpp.models.qwen4_35b_moe]\ncontext_tokens = 8192\n")
+    monkeypatch.setenv("LOCAL_AI_CONFIG", str(config))
+    monkeypatch.setattr(sys, "argv", ["model_policy.py", str(model), "--serving"])
+    model_policy.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["context_policy"]["serving_tokens"] == 8192
+    assert "serving_tokens" not in policy(model, "llamacpp")["context_policy"]
+
+
 def test_matched_model_reads_text_context_without_capping(tmp_path):
     path = tmp_path / "Qwen3.8-27B-oQ4"
     path.mkdir()
@@ -29,8 +44,8 @@ def test_matched_model_reads_text_context_without_capping(tmp_path):
     result = policy(path)
     assert result["declared_context"] == 262144
     assert result["context_policy"]["default"] == "native"
-    assert result["sampling"]["presence_penalty"] == 1.5
-    assert result["sampling"]["top_p"] == 0.8
+    assert result["sampling"]["presence_penalty"] == 0.0
+    assert result["sampling"]["top_p"] == 0.95
 
 
 def test_unmatched_generation_and_architecture_fallback(tmp_path):
@@ -105,7 +120,11 @@ def test_thinking_and_historical_recipes_are_separate(tmp_path):
     path.mkdir()
     result = policy(path)
     assert result["sampling_recipes"]["thinking"]["sampling"]["temperature"] == 1.0
-    assert result["sampling"]["temperature"] == 0.7
+    assert result["sampling"]["temperature"] == 1.0
+    assert result["sampling"]["enable_thinking"] is True
+    assert result["sampling"]["reasoning_effort"] == "xhigh"
+    assert result["sampling"]["repetition_context_size"] == 2048
+    assert "reasoning_budget" not in result["sampling"]
     assert (
         result["alternative_sampling_recipes"]["qwen38_local_tuning"]["sampling"][
             "repetition_penalty"
@@ -113,6 +132,16 @@ def test_thinking_and_historical_recipes_are_separate(tmp_path):
         == 1.05
     )
     assert result["provenance"]["sampling_sources"]["top_p"].startswith("https://")
+
+
+def test_stock_qwen38_lock_does_not_include_other_versions_or_modifications():
+    from model_policy import required_reasoning_effort
+
+    for name in ("qwen27", "Qwen3.8-27B-Q5_K_M.gguf", "Qwen3.8-27B-MLX-6bit"):
+        assert required_reasoning_effort(name) == "xhigh"
+    for name in ("Qwen3.6-27B-4bit", "Qwen3.8-27B-Custom-OptiQ-4bit",
+                 "mtp-Qwen3.8-27B-Q4_0.gguf", "Qwen3.8-27B-MTP-4bit"):
+        assert required_reasoning_effort(name) is None
 
 
 def test_registry_keeps_positive_benchmark_budget_separate_from_native_serving(

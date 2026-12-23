@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +15,7 @@ import psutil
 
 import benchmark_profiles
 import local_config
+import model_policy
 import model_registry
 from model_files import validate_model_path
 
@@ -85,23 +85,9 @@ def build_jobs(config: dict, output: Path) -> list[dict]:
     for row in rows:
         validate_model_path(Path(row["path"]), Path(config["models"]["root"]), row["backend"])
         job_id = row["family_id"] + "_" + row["quant"]
-        if row["backend"] == "mlx":
-            # The canonical launcher, so this measures the runtime daily serving
-            # uses. mlx_lm.server loads whatever a request names, so the API
-            # model id has to be the loaded path itself.
-            model = row["path"]
-            binary = str(SERVE_LOCAL)
-            command = ["bash", binary, row["path"], "18080", "--backend", "mlx",
-                       "--host", "127.0.0.1"]
-        else:
-            model = job_id
-            binary = shutil.which("llama-server")
-            command = [binary, "-m", row["path"], "--alias", model, "--host", "127.0.0.1",
-                       "--port", "18080", "-ngl", "all", "-c", "49152", "-np", "1",
-                       "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on",
-                       "--cache-ram", "1024", "--reasoning-budget", "0"]
-        if not binary:
-            raise ValueError(f"Missing serving runtime for {model}")
+        model = row["path"] if row["backend"] == "mlx" else Path(row["path"]).name
+        command = ["bash", str(SERVE_LOCAL), row["path"], "18080", "--backend", row["backend"],
+                   "--host", "127.0.0.1"]
         jobs.append({"id": job_id, "model": model, "path": row["path"],
                      "backend": "mlx" if row["backend"] == "mlx" else "llamacpp",
                      "command": command, "state": "queued"})
@@ -147,8 +133,11 @@ def main():
             command = [sys.executable, str(ROOT / "scripts/bench_profile_api.py"),
                        "--profile", "local_practical", "--config", str(args.config.resolve()),
                        "--url", "http://127.0.0.1:18080/v1", "--model", job["model"],
-                       "--server-command", shlex.join(job["command"]),
-                       "--output-dir", str(output / job["id"]), "--timeout", "300", "--no-thinking"]
+                       "--server-command", shlex.join(["env", f"LOCAL_AI_CONFIG={args.config.resolve()}",
+                                                      *job["command"]]),
+                       "--output-dir", str(output / job["id"]), "--timeout", "1800"]
+            if model_policy.required_reasoning_effort(job["model"]) is None:
+                command.append("--no-thinking")
             try:
                 result = run_bounded(command, output / (job["id"] + ".log"),
                                      deadline=min(deadline, time.monotonic() + 70 * 60))

@@ -9,6 +9,65 @@ is a measured result from this repo — that is what running it produces.
 
 ---
 
+## Muse Glimmer 1.5 30B
+
+Use the [pinned MLX 4-bit conversion](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit/tree/1ede117ae1ba2dc0b9fa8bc840bf5bd809d6b607)
+as `muse15` in oMLX and `omlx/muse15` in Pi. The [Meta model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B)
+recommends temperature 1, top-p 0.95 and top-k 64. The 1.5 template
+uses `reasoning_effort` with Low, Medium, High and XHigh. The tested profile locks XHigh. Pi enables native image input when its `extensions/muse-vision.ts`
+links to `scripts/muse-vision.ts` and the encoder is enabled. The extension pads
+local images to a square (up to 1536 pixels per side) for the conversion's
+documented non-square issue. The signed runtime stays unchanged. Other clients
+should use square images until the installed loader honors `use_ij_pos_encoding`.
+Use `llm bench work --compare qwen4-35b-oq6e` for a local comparison with Muse. Published results use a different recipe.
+
+## NemoChonk Nano 95B A7B Preview
+
+The optional [oQ3e MTP build](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ3e-mtp/tree/d671703f746d6f03658c40ad8262ce98b5258ee6)
+requires oMLX 0.8.6 or newer. Keep the original artifact directory name in
+the oMLX model root. Set its alias to `nemochonk`, keep the VLM loader
+with `skip_vision_encoder=true` for text only, enable native MTP, and leave it unpinned and non-default.
+The limits are 65,536 total tokens and 16,384 output tokens. The
+[Mistral defaults](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview)
+are temperature 1, top-p 1, min-p 0.005 and High reasoning. Leave top-k
+disabled and repetition penalty neutral. The tested profile pins Max reasoning.
+
+Run `llm models inspect nemochonk` to check the local profile. If the service
+is stopped, `llm serve nemochonk` starts the shared catalog. Send
+`model="nemochonk"` in the client request to load it. The daily alias stays
+unchanged. Configured context is separate from tested prompt length.
+
+## Local Qwen4-35B-A3B
+
+In Pi, select `omlx/qwen4-35b-oq6e` to use the Qwen4 oQ6e MTP
+variant at xhigh with 196,608 context and up to 65,536 generated tokens.
+The [local capacity tests](SERVING.md#omlx-and-pi) describe the measured
+inputs and remaining memory. The model's published budgets for thinking and
+answering are separate. The clients here use a combined ceiling.
+
+`llm serve qwen4` selects the [ggml-org Q4_K_M GGUF and vision projector](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/tree/139730111990ae9f6dee8c4660d15a3b7a127c95).
+The current Homebrew llama.cpp 1.1.1 (b12977) serves this model. The
+machine-local `[serving.llamacpp.models.qwen4_35b_moe]` setting allocates a
+262,144-token window. The weights declare 1,048,576. `llm serve qwen4 --ctx N`
+overrides the local allocation. [Qwen model card](https://huggingface.co/Qwen/Qwen4-35B-A3B)
+
+The installed template defaults to `high`. Local policy requires `xhigh` on
+both the GGUF and oMLX variants. The launcher uses the card's thinking recipe
+(temperature 1.0, top-p 0.95, top-k 20, min-p 0.0, presence penalty 0.0,
+repetition penalty 1.0). The [serving guide](SERVING.md#thinking-and-reasoning-effort)
+describes how the lock handles client overrides.
+
+For tools, send OpenAI-compatible `tools` with `type: "function"`, a
+function name and an object-shaped JSON Schema in `function.parameters`.
+Read `choices[0].message.tool_calls` and pass each tool result back with
+`role: "tool"` and the matching `tool_call_id`. The GGUF's embedded template
+renders Qwen4's native function and parameter tags.
+[Qwen4 tool example](https://huggingface.co/blog/qwen4#tool-calling)
+
+The 32,768-token launch passed a text completion, a structured
+weather-tool call and result, and an inline PNG test on the older b12973 build
+on December 4. The Homebrew build passed the same checks later that month.
+
 ## Worth testing now
 
 ### Poolside Laguna XS 2.1 — 33B-A3B MoE

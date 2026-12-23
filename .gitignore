@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .cache/
 *.egg-info/
 .DS_Store
@@ -18,14 +19,18 @@ __MACOSX/
 configs/opencode_llamacpp_provider.generated.json
 configs/models.local.json
 configs/local.toml
+configs/model_catalog.local.json
 # Backups of it carry the same machine paths.
 configs/*.bak*
 
 # --- Machine-specific docs (contain local paths) ---
 LOCAL_MODELS.md
 
-# --- Results: local only, never commit ---
-results/
+# --- Results: local only, never commit (a folder or a link to one) ---
+results
+
+# --- Optional private companion folder: its own repository, never published ---
+.private
 
 # --- Environment secrets: use .env.example as template ---
 .env
@@ -39,14 +44,13 @@ models/
 *.safetensors
 
 # --- Local-only scratch directories ---
-tools/
-archive/
-playground/
+tools
+archive
+playground
 
 # Ad-hoc scratch probe against a running server. Named test_* so pytest would
 # collect it and fire a live HTTP request during test runs — keep it local.
 test_prompt.py
-
 
 # Personal leak-detection patterns: hostnames and usernames the hygiene check
 # scans for. Inherently private — committing them would publish the very names

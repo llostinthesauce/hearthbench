@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import inspect
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -105,3 +106,29 @@ def test_existing_csv_preserves_header_and_scoring_evidence(tmp_path):
         "timeout", "warn_bogus_tps", "unverified_legacy_clamp", "unverified_legacy_clamp",
     ]
     assert all(row["ctx_clamp"] == clamp for row in normalized)
+
+
+@pytest.mark.parametrize("reported_depth,expected_status", [(24, "ok"), (0, "error:missing requested")])
+def test_raw_decode_verifies_depth_and_uses_serving_build(tmp_path, monkeypatch, reported_depth, expected_status):
+    server = tmp_path / "build" / "llama-server"
+    monkeypatch.setenv("MODEL_SERVER_BINARY", str(server))
+    monkeypatch.setattr(bench_llamacpp_raw.memutil, "virtual_memory", lambda: SimpleNamespace(percent=10))
+    calls = []
+
+    def run(args, **kwargs):
+        assert Path(args[0]) == server.with_name("llama-bench")
+        prompt, generate, depth = (int(args[args.index(flag) + 1]) for flag in ("-p", "-n", "-d"))
+        calls.append((prompt, generate, depth))
+        measurement = {"n_prompt": prompt, "n_gen": generate, "n_depth": reported_depth if generate else 0,
+                       "build_number": 12977, "build_commit": "example", "avg_ts": 20}
+        return subprocess.CompletedProcess(args, 0, json.dumps([measurement]), "")
+
+    monkeypatch.setattr(bench_llamacpp_raw.subprocess, "run", run)
+    path = bench_llamacpp_raw.run_benchmark("sample.gguf", [{"id": "sample", "ctx": 32, "gen_tokens": 8}],
+                                            tmp_path, ctx_cap=32)
+    with path.open(newline="") as handle:
+        row, = csv.DictReader(handle)
+    assert calls == [(32, 0, 0), (0, 8, 24)]
+    assert row["status"].startswith(expected_status)
+    if row["status"] == "ok":
+        assert (row["decode_depth"], row["build_number"], row["build_commit"]) == ("24", "12977", "example")

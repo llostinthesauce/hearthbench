@@ -26,5 +26,5 @@ model:
       reasoning_effort: medium
 
 # Hermes requires >= 64,000 tokens of context for agent use with tools. The
-# usable ceiling for Qwen3.8-27B on this Mac is 65,536 (Metal working set;
+# usable ceiling for Qwen3.8-27B on a 64 GB Mac is 65,536 (Metal working set;
 # 131,072 OOMs), so it clears the minimum with little headroom.

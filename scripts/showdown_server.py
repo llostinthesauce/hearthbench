@@ -44,6 +44,7 @@ if str(ROOT) not in sys.path:
 
 import memutil  # noqa: E402
 from evals.core import Case, EvalClient  # noqa: E402
+from model_policy import required_reasoning_fields  # noqa: E402
 
 
 @dataclass
@@ -317,6 +318,7 @@ def measure_throughput(base_url: str, model_id: str, *, api_key: str = "",
             "stream_options": {"include_usage": True},
             "enable_thinking": False,
             "chat_template_kwargs": {"enable_thinking": False},
+            **required_reasoning_fields(model_id),
         }
         headers = {"Content-Type": "application/json"}
         if api_key:
@@ -391,7 +393,7 @@ def _usage_prompt_tokens(base_url: str, model_id: str, messages, *,
     import urllib.request
 
     payload = {"model": model_id, "messages": messages, "max_tokens": 1,
-               "temperature": 0.0, "stream": False}
+               "temperature": 0.0, "stream": False, **required_reasoning_fields(model_id)}
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

@@ -15,6 +15,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -174,7 +176,18 @@ def test_determinism_builds_at_least_two_repeats():
     assert len(determinism.build_cases(repeats=1, limit=1)) == 2
 
 
-def test_eval_client_disables_thinking_across_local_server_dialects(monkeypatch):
+@pytest.mark.parametrize(("model", "requested", "effort"), [
+    ("default_model", None, None),
+    ("default_model", "xhigh", "xhigh"),
+    ("Qwen3.8-27B-MLX-4bit", "off", "xhigh"),
+    ("unrelated-model", "off", "off"),
+    ("Qwen40", "low", "low"),
+    ("qwen4", None, "xhigh"),
+    ("qwen4_35b_moe_Q4_K_M", "off", "xhigh"),
+    ("omlx/qwen4-35b-oq6e", "low", "xhigh"),
+    ("/models/Qwen4-35B-A3B-Q4_K_M.gguf", "high", "xhigh"),
+])
+def test_eval_client_sends_thinking_across_local_server_dialects(monkeypatch, model, requested, effort):
     captured = {}
 
     class FakeResponse:
@@ -195,11 +208,37 @@ def test_eval_client_disables_thinking_across_local_server_dialects(monkeypatch)
         return FakeResponse()
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-    response = EvalClient().complete(Case(case_id="t", prompt="test"))
+    response = EvalClient(model=model, reasoning_effort=requested).complete(Case(case_id="t", prompt="test"))
 
     assert response.text == "OK"
-    assert captured["enable_thinking"] is False
-    assert captured["chat_template_kwargs"] == {"enable_thinking": False}
+    enabled = effort not in (None, "off")
+    assert captured["enable_thinking"] is enabled
+    template = {"enable_thinking": enabled}
+    if effort is not None:
+        template["reasoning_effort"] = effort
+    assert captured.get("reasoning_effort") == effort
+    assert captured["chat_template_kwargs"] == template
+
+
+def test_qwen4_quality_scorecard_records_effective_effort_and_budget(tmp_path, monkeypatch):
+    from evals.core import Response
+    from scripts.bench_quality import run_suite
+
+    budgets = []
+
+    def answer(self, case):
+        assert self.reasoning_effort == "xhigh" and self.enable_thinking
+        budgets.append(case.max_tokens)
+        return Response(text="OK")
+
+    monkeypatch.setattr(EvalClient, "complete", answer)
+    csv_path = run_suite("qwen4-35b-oq6e", ["determinism"], tmp_path, limit=1,
+                         reasoning_effort="off", repeats=2)
+    card = json.loads(csv_path.with_suffix(".json").read_text())
+    assert card["thinking"] == "enabled" and card["reasoning_effort"] == "xhigh"
+    assert card["token_scale"] == 4
+    cases = determinism.build_cases(repeats=2, limit=1)
+    assert budgets[1:] == [case.max_tokens * 4 for case in cases]
 
 
 # ---------------------------------------------------------------------------
@@ -282,17 +321,14 @@ def test_humaneval_executes_and_grades_when_enabled(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_every_eval_is_reachable_by_a_shorthand():
-    """No eval may be catalogued and then unreachable.
-
-    `tier1` is intentionally narrower than "everything tier 1": the behavioural
-    evals added for the quantization showdown are offline and self-generating,
-    but folding them into the historical shorthand would change the meaning of
-    every `--evals tier1` result already on disk. `tier1_all` is the exhaustive
-    tier-1 shorthand, so the partition is asserted over that.
-    """
+    """The historical suite and the opt-in experiments keep distinct coverage."""
     tier1_all = {e.name for e in resolve(["tier1_all"])}
-    assert tier1_all | set(tier2_names()) == set(EVALS)
-    assert not tier1_all & set(tier2_names())
+    advanced = {e.name for e in resolve(["advanced_tools"])}
+    assert advanced == {"tool_protocol", "tool_workflows", "tool_reasoning"}
+    assert tier1_all == {"niah", "ifeval_local", "determinism", "toolcall",
+                        "longctx", "grounding", "reasoning_hard", "agentic"}
+    assert tier1_all | advanced | set(tier2_names()) == set(EVALS)
+    assert not tier1_all & (advanced | set(tier2_names()))
 
 
 def test_the_historical_tier1_suite_did_not_change():

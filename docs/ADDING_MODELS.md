@@ -1,10 +1,11 @@
 # Adding a Model
 
-Two config files, and most of the time you only touch one.
+Three config files, and most of the time you only touch one.
 
 | File | Committed? | Contains |
 |---|---|---|
 | `configs/model_catalog.json` | yes | Public matching rules: family names, architecture routing, sampling recipes and provenance, filename patterns |
+| `configs/model_catalog.local.json` | **no** (git-ignored) | Optional. Your own families, aliases and recipes, in the same format |
 | `configs/models.local.json` | **no** (git-ignored) | Generated. Real filesystem paths for your machine |
 
 The split exists so the repo can describe *what a Qwen3.6-35B is* without ever
@@ -121,6 +122,31 @@ bash scripts/serve_local.sh laguna --backend llamacpp --dry-run
 
 `--dry-run` prints the exact command without launching, which is the quickest way
 to catch a wrong path or a bad engine choice.
+
+## Models only you use
+
+The shipped catalog sticks to stock releases. Put fine-tunes, merges and private
+builds in `configs/model_catalog.local.json`, which Git ignores:
+
+```json
+{
+  "_schema_version": 1,
+  "model_families": [
+    {
+      "id": "my_finetune",
+      "name": "My fine-tune",
+      "family": "qwen3",
+      "aliases": ["mine"],
+      "gguf_patterns": ["Qwen3\\.8-27B-MyTune[^/]*\\.gguf$"]
+    }
+  ]
+}
+```
+
+Local families are matched before the shipped ones, so a build of a stock model
+gets its own name instead of answering to `qwen27`. A local family with a shipped
+`id` replaces it. `sampling_recipes` is merged the same way. A file that does not
+parse stops the command with an error. Run `llm models sync` after changing it.
 
 ## Engine routing
 

@@ -61,3 +61,20 @@ def test_mlx_jobs_launch_through_the_canonical_launcher(launcher_env, tmp_path):
     assert job["command"][:6] == ["bash", str(serve_local), job["path"], "18080",
                                   "--backend", "mlx"]
     assert job["model"] == job["path"]
+
+
+def test_qwen4_practical_job_uses_locked_launcher_without_zero_budget(launcher_env, tmp_path, monkeypatch):
+    import local_config
+
+    module = supervisor()
+    config = local_config.load_config(Path(launcher_env["LOCAL_AI_CONFIG"]))
+    model = tmp_path / "models" / "Qwen4-35B-A3B-Q4_K_M.gguf"
+    model.write_bytes(b"GGUF" + b"x" * (1024 * 1024))
+    row = {"path": str(model), "backend": "llamacpp", "exists": True,
+           "quant": "Q4_K_M", "family_id": "qwen4_35b_moe"}
+    monkeypatch.setattr(module.model_registry, "iter_models", lambda _: [row])
+    [job] = module.build_jobs(config, tmp_path / "out")
+    assert job["command"][:6] == ["bash", str(module.SERVE_LOCAL), str(model), "18080",
+                                  "--backend", "llamacpp"]
+    assert "--reasoning-budget" not in job["command"]
+    assert job["model"] == model.name

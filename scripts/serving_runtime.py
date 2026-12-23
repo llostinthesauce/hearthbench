@@ -9,8 +9,8 @@ serve, consumers decide *what* to serve.
 `mlx_lm.server` carries four local fixes that are not upstream, recorded as
 patches in `patches/mlx_lm/`. They live in `site-packages`, so any reinstall
 of mlx-lm silently reverts them and the symptom shows up days later as a model
-that loops or an app that hangs. Nothing prevents that — the owner declined a
-lock — so instead we detect it by name and let `llm doctor` say which fix went
+that loops or an app that hangs. Nothing prevents that, by design: there is no
+lock. Instead we detect it by name and let `llm doctor` say which fix went
 missing.
 
 Every entry below must have a patch that reintroduces its marker; a required

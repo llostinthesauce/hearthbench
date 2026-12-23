@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import plistlib
 import re
+import shutil
 import ssl
 import subprocess
 import urllib.request
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Callable
 
 try:
@@ -85,9 +88,9 @@ def _command_version(command: str, *args: str) -> str:
     return extract_version(output)
 
 
-def _llamacpp_version() -> str:
+def _llamacpp_version(binary: str = "llama-server") -> str:
     completed = subprocess.run(
-        ["llama-server", "--version"], text=True, capture_output=True,
+        [binary, "--version"], text=True, capture_output=True,
         timeout=15, check=False,
     )
     output = "\n".join(part for part in (completed.stdout, completed.stderr) if part)
@@ -143,17 +146,65 @@ def _pypi_latest(distribution: str) -> str:
     return str(value["info"]["version"])
 
 
-def specs() -> list[RuntimeSpec]:
-    return [
-        RuntimeSpec(
-            "llama.cpp",
-            _llamacpp_version,
-            lambda: _github_latest_build("ggml-org/llama.cpp"),
-        ),
+def _brew_stable(formula: str) -> str:
+    return _fetch_json(f"https://formulae.brew.sh/api/formula/{formula}.json")["versions"]["stable"]
+
+
+def _bundle_version(plist: Path, key: str = "CFBundleShortVersionString") -> str:
+    with plist.open("rb") as stream:
+        return plistlib.load(stream)[key]
+
+
+def _omlx_stable() -> str:
+    releases = _fetch_json("https://api.github.com/repos/jundot/omlx/releases?per_page=50")
+    tags = [r["tag_name"].lstrip("v") for r in releases if not r.get("draft") and not r.get("prerelease")
+            and re.fullmatch(r"v?\d+\.\d+\.\d+", r.get("tag_name", ""))]
+    return max(tags, key=_version_key)
+
+
+def _lmstudio_stable() -> str:
+    import requests
+    # The stable download URL redirects to a versioned 600+ MB installer.
+    # Check only the signed channel's redirect metadata.
+    with requests.head("https://lmstudio.ai/download/latest/darwin/arm64",
+                       allow_redirects=False, timeout=10) as response:
+        response.raise_for_status()
+        match = re.search(r"/(\d+\.\d+\.\d+)-(\d+)/", response.headers.get("Location", ""))
+    if not match:
+        raise ValueError("LM Studio installer did not identify a stable build")
+    return "+".join(match.groups())
+
+
+def specs(config: dict | None = None) -> list[RuntimeSpec]:
+    import local_config
+    config = config if config is not None else local_config.load_config()
+    binary = Path(shutil.which("llama-server") or "llama-server").resolve()
+    runtimes = []
+    if len(binary.parents) >= 5 and binary.parents[2].name == "llama.cpp" and binary.parents[3].name == "Cellar":
+        ggml = binary.parents[4] / "opt/ggml"
+        runtimes.extend([
+            RuntimeSpec("llama.cpp (brew)", lambda: binary.parents[1].name, lambda: _brew_stable("llama.cpp")),
+            RuntimeSpec("ggml (brew)", lambda: ggml.resolve(strict=True).name, lambda: _brew_stable("ggml")),
+        ])
+    else:
+        runtimes.append(RuntimeSpec("llama.cpp", _llamacpp_version, lambda: _github_latest_build("ggml-org/llama.cpp")))
+    for family, settings in config["serving"].get("llamacpp", {}).get("models", {}).items():
+        override = settings.get("binary")
+        if override and Path(override).resolve() != binary:
+            runtimes.append(RuntimeSpec(f"llama.cpp ({family})", lambda p=str(override): _llamacpp_version(p),
+                                        lambda: _github_latest_build("ggml-org/llama.cpp")))
+    runtimes.extend([
         RuntimeSpec("mlx", lambda: _package_version("mlx"), lambda: _pypi_latest("mlx")),
         RuntimeSpec("mlx-lm", lambda: _package_version("mlx-lm"), lambda: _pypi_latest("mlx-lm")),
         RuntimeSpec("mlx-vlm", lambda: _package_version("mlx-vlm"), lambda: _pypi_latest("mlx-vlm")),
-    ]
+    ])
+    omlx = Path(config["serving"]["omlx"]["binary"]).parent.parent / "Info.plist"
+    lmstudio = Path("/Applications/LM Studio.app/Contents/Info.plist")
+    if omlx.is_file():
+        runtimes.append(RuntimeSpec("oMLX", lambda: _bundle_version(omlx), _omlx_stable))
+    if lmstudio.is_file():
+        runtimes.append(RuntimeSpec("LM Studio", lambda: _bundle_version(lmstudio, "CFBundleVersion"), _lmstudio_stable))
+    return runtimes
 
 
 def check_one(spec: RuntimeSpec) -> RuntimeStatus:
@@ -169,8 +220,8 @@ def check_one(spec: RuntimeSpec) -> RuntimeStatus:
     return RuntimeStatus(spec.name, installed, latest, state)
 
 
-def check_all() -> list[RuntimeStatus]:
-    return [check_one(spec) for spec in specs()]
+def check_all(config: dict | None = None) -> list[RuntimeStatus]:
+    return [check_one(spec) for spec in specs(config)]
 
 
 def as_json(statuses: list[RuntimeStatus]) -> str:

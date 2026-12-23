@@ -1,15 +1,137 @@
 # Benchmarks
 
-Two independent measurements, joined at the end.
+Use work samples for everyday quality, streaming profiles for speed, and the
+older focused evals to diagnose a specific capability. Results stay local.
 
-- **Speed** — four passes of increasing context and output length, recording
-  throughput, time-to-first-token, and peak memory.
-- **Quality** — seven evals, all scored by code. No judge model, no API key, no
-  rubric that can drift between runs.
+## Challenge samples
 
-The join is the point. Either half alone will mislead you.
+```bash
+llm bench challenge --fetch --dry-run
+llm bench challenge --model muse15
+llm bench challenge --model qwen4-35b-oq6e --compare nemochonk --seed 0
+```
+
+Challenge v1 runs one problem from each row below per round. The first command
+only prepares missing public JSON data and checks the plan. Without `--fetch`
+the suite requires cached files. Each file is checked against the local fetch
+manifest and a pinned digest of the question rows. No dataset packages,
+downloaded scripts, third-party graders or generated code run. Inference uses
+the same managed local server, model checks and reasoning budgets as Work.
+
+| Category | Input and check |
+|---|---|
+| [AIME 2025 I](https://huggingface.co/datasets/opencompass/AIME2025) | Match the integer, allowing leading zeros |
+| [MMLU-Pro](https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro) | Match the option letter |
+| [LiveCodeBench execution v2](https://huggingface.co/datasets/livecodebench/execution-v2) | Predict a function's output, compared as JSON without executing Python |
+| [SWE-bench Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified) | Restore one masked line of a reference diff. Exact text after trimming may reject equivalent fixes |
+| Automation simulation | Apply an amended approval to a synthetic ledger under surplus and revision constraints |
+| Terminal simulation | Diagnose a simulated worker, update a port and check health despite misleading log text |
+
+The last two use in-memory tool fixtures. Only the expected names and arguments
+advance the scenario. They have no real accounts, shell, filesystem or network
+actions. These are local diagnostics inspired by AutomationBench and Terminal-Bench.
+They cannot produce official leaderboard scores or establish that a patch passes tests.
+
+The default seed is 0. Each round advances the starting offset by one.
+`--repeats 2` gives two questions per category. The first three pools use 15
+rows each, with related or repeated functions in the tracing set and a narrow
+subject mix in MMLU-Pro. SWE rotates between three Astropy issues. Further rounds
+reuse cases. The simulated values vary with seed. Avoid treating repeats as
+independent problems.
+
+Each run writes its plan, model budgets, hashes, raw JSONL, summary and Markdown
+report to a fresh results directory. The report separates exact compliance
+from correct answers inside a single Markdown wrapper. Tool tasks also get
+partial credit for correct actions and fields. Failed and truncated requests
+stay unscored. Inspect the completion counts before comparing models.
+
+## Everyday work
+
+```bash
+llm bench work --dry-run
+llm bench work
+llm bench work --compare nemochonk
+llm bench work --model qwen4 --compare qwen27 --repeats 3 --seed 42
+```
+
+The first model defaults to the configured oMLX alias. The optional
+`nemochonk` selector uses the text-only oMLX profile with Max reasoning. Explicit selectors
+such as `qwen4` and `qwen27` resolve through the direct registry. The TUI
+also offers the first two live choices. Use `--results-dir` with a new path
+to choose a destination. Finish any managed model session before starting.
+The runner owns one fresh loopback server at a time on 18334 or 18088. It
+checks the listener and model throughout the run and stops its own child on
+exit. Direct models use their shared launcher. Both Qwens and Muse 1.5 use XHigh.
+
+Work v1 has 15 tasks in six equally weighted groups per round.
+
+| Group | Tasks | Evidence |
+|---|---:|---|
+| Code review | 2 | Explain a defect, propose a small repair, cover failure and recovery in tests |
+| Data reconciliation | 2 | Resolve revisions and duplicates, compute a correctly weighted rate |
+| Evidence assessment | 2 | Distinguish claims from proof in a backup ticket and a queue incident |
+| Requirements revision | 2 | Update a release brief and handoff after scope changes |
+| Tool workflows | 5 | Track state, re-read stale data, reconcile an ambiguous action, respect a correction and follow pagination |
+| Pi workspace | 2 | Run installed Pi with read and ls on local source and a synthetic order folder |
+
+Seeded inputs change across rounds. Repeats of a task remain one family.
+Tool actions use simulated state. Pi gets an isolated agent directory and
+only the selected loopback provider. No model-written code runs. File reads
+count only when the tool returned success. The report preserves the final
+text, calls, measured timings, finishes, rubric and software details. Hidden
+reasoning text and credentials stay out of the output.
+
+The model may finish naturally under its Pi output ceiling. There is no
+minimum answer size. Qwen4 has up to 65,536 generated tokens including
+reasoning, subject to available context. The timeout defaults to 1,800
+seconds per request or Pi session. Truncation, missing finishes, request
+errors and failed startup stay out of the score. Always read coverage.
+Workflow credit distinguishes correct actions and returned fields from the
+bare JSON contract. Prose checks detect specific claims and can miss valid
+wording or contradictions. Length and style need a reader.
+
+The score is the mean of group scores. A group averages the fraction of
+checks passed per task. Paired differences use only matched, scored cases.
+The 95% bootstrap resamples whole task families within groups, keeping
+repeated runs together. With two families in most groups this is a pilot
+estimate. It cannot support a public leaderboard comparison.
+
+### Read and review results offline
+
+Open the run's `README.md` first. Rebuild it with the first command below
+after a partial run. No server is needed for these commands.
+
+```bash
+.venv/bin/python scripts/work_report.py results/RUN
+.venv/bin/python scripts/work_report.py results/RUN --review my-rubric.json
+.venv/bin/python scripts/work_report.py results/RUN --votes votes-FILE.json
+```
+
+- **Review correctness.** Copy `rubric-blank.json` to `my-rubric.json`.
+  Identify the reviewer, set each check to true or false and add a note per
+  answer. The sheet hides model names and check results. The command validates
+  all cards against the saved answers and writes `reviewed.md` and
+  `reviewed.json`. Tool outcomes, file reads, format and raw scores stay intact.
+- **Judge preferences.** For paired runs, open `review.html` locally, rate A,
+  B, tie or neither, then export your votes. Eight prose pairs appear twice
+  per round with the sides reversed. The key stays in a separate file.
+  `preferences.json` reports position disagreements and Bradley–Terry
+  estimates with prompt-grouped resampling. Neither and skipped votes do
+  not favor either model. No preference score exists before voting.
+
+The design borrows category reporting from
+[Artificial Analysis](https://artificialanalysis.ai/methodology/capability-indexes)
+and anonymous pairwise comparisons from [Arena](https://arena.ai/how-it-works/).
+The tasks, scores and sampling here are local.
 
 ## What is comparable to what
+
+The raw GGUF runner uses the `llama-bench` shipped beside the selected
+`llama-server`. It measures prompt processing and generation separately.
+`decode_depth` records how many tokens were already in the cache when
+generation started. New rows also record the executable, build number, and
+commit. Historical rows without a depth field cannot establish generation
+speed at the listed prompt length.
 
 ### Recommended pass for a primary workstation
 
@@ -23,23 +145,23 @@ Use a new output directory for each run. Add `--dry-run` to inspect the exact
 models and server settings without starting anything. Run the command in a
 persistent terminal session for unattended use.
 
-`local_practical` measures 1K/8K/32K inputs, with a 512-answer-token minimum
-and a 768-server-token generation cap, two repeats, cold and warm, and one
-request at a time: 12 measured requests per model. Tokenizers differ; short
+`local_practical` measures 1K/8K/32K inputs with a 512-answer-token minimum.
+The generation ceiling includes reasoning and is 65,536 server tokens for Qwen4
+and 4,096 for other models. A length stop fails conformance even when there
+is enough visible text. Two repeats, cold and warm, at one request at a
+time give 12 measured requests per model. Tokenizers differ, so short
 answers remain flagged rather than silently counted as valid. Two repeats
 provide a basic comparison, not a robust tail-latency estimate.
 
-The catalog runner gives each model at most 70 minutes, each request a 300-second
+The catalog runner gives each model at most 70 minutes, each request a 1,800-second
 timeout, and the whole queue at most eight hours including a cleanup allowance.
 It tracks and stops only its workers and their model-server descendants, even
 when servers create separate process sessions. Sustained low available system
-memory stops the queue. MLX models start through `scripts/serve_local.sh` on a
-private port, so they run on the same runtime and defaults as daily serving;
-GGUF models use a one-request llama.cpp configuration. These are workstation-safe
-test settings, not changes to daily serving configuration. GPU use can still
-make other applications slower during generation. (The September 5 pass predates
-this and served MLX through oMLX, since removed; its numbers are not comparable
-to later runs.)
+memory stops the queue. Direct MLX and GGUF models start through
+`scripts/serve_local.sh` on a private port with daily launch settings.
+GPU use can still
+make other applications slower during generation. The September 5 pass used a
+different oMLX configuration and methodology from later runs.
 
 Completed batches survive timeouts in `requests.jsonl`; each model's log and
 the top-level `queue.json` distinguish completed, non-conformant, timed-out,
@@ -93,9 +215,13 @@ Synthetic prompts are sized with that shared tokenizer; answer and visible
 reasoning tokens are counted separately. The output minimum applies to answer
 tokens. Native server usage is retained separately.
 
-`--no-thinking` requests `enable_thinking=false` from compatible templates and
-records that request in the run. Omit it to measure the server's default reasoning
-mode. Sampling, output caps, timeouts, runtime versions and source identity are
+`--no-thinking` requests `enable_thinking=false` for adjustable models.
+Qwen4 always sends and records `xhigh`, including warm-ups and readiness probes.
+All three streaming profiles allow 65,536 generated tokens for measured
+Qwen4 requests. Priming probes deliberately ask for one token. Speed profiles
+standardize temperature at 0.6 by default and top-p at 1. Use `llm bench work`
+to evaluate the server's normal sampling settings.
+Sampling, output caps, timeouts, runtime versions and source identity are
 saved with the run. If a server repeats unfinished reasoning as answer content,
 the runner flags it and counts those tokens only once.
 
@@ -104,7 +230,7 @@ For cold and warm runs, supply a foreground server command on a free port:
 ```bash
 .venv/bin/local-ai bench --profile aa_local_full \
   --url http://127.0.0.1:8085/v1 --model default_model \
-  --server-command 'bash scripts/serve_local.sh qwen27 --backend mlx 8085'
+  --server-command 'bash scripts/serve_local.sh gemma26 --backend mlx 8085'
 ```
 
 `default_model` is the installed `mlx_lm.server` alias for its CLI-selected model.
@@ -397,3 +523,47 @@ readiness, truncation, and scoring, and adds five behavioural evals
 (`toolcall`, `agentic`, `reasoning_hard`, `grounding`, `longctx`) that are
 opt-in — the `tier1` shorthand is unchanged, and the new set is reachable as
 `behavioral`, `tier1_all`, or `showdown`.
+
+## Advanced tool use
+
+`advanced_tools` adds three opt-in runs. The historical `tier1_all` and
+`showdown` scorecards retain their original case sets.
+
+| Eval | What it checks |
+| --- | --- |
+| `tool_protocol` | Exact nested arguments under auto, required, and named tool choice. Replays the two original recovery prompts and counts malformed JSON, missing IDs, empty envelopes, visible call markup, and missing structured calls separately. |
+| `tool_workflows` | Inventory selection across independent lookups, recovery from outdated revisions, status lookup after an ambiguous write, a mid-task user correction, and paginated reconciliation with irrelevant instructions in a tool result. |
+| `tool_reasoning` | The same task questions and expected reports with observations supplied as evidence, so the model can answer directly without calling a tool. |
+
+Qwen4 quality runs in the CLI and TUI always use `xhigh`. They default to
+`--token-scale 4` to allow room for reasoning. The JSON scorecard records the
+effective effort and scale. For oMLX start the authenticated catalog with
+`llm serve --backend omlx` and use its API-visible model alias.
+
+The workflow tools are in-memory fixtures. Each accepted call advances the allowed
+sequence and returns a scripted observation. Independent lookups can arrive in
+one batch or across several turns. The fixtures allow an optional preflight
+lookup before submitting an export and a quote refresh after the user's update.
+A strict pass requires the authorized actions and a bare JSON object. The mean
+gives credit for correct final fields, including when the sole final JSON block
+is wrapped in Markdown. That makes an output-format miss visible alongside
+reasoning and action errors. The JSON summary counts failure types and gives
+the trace directory for that run.
+
+```bash
+python3 scripts/bench_quality.py --model MODEL --backend llamacpp \
+  --evals advanced_tools --repeats 1 --timeout 90 \
+  --output-dir results/advanced_tools/native
+```
+
+With llama.cpp b12973, you can repeat `tool_protocol` on a separate launch of the
+same GGUF using `LLAMA_ARG_SKIP_CHAT_PARSING=1` on the canonical launcher.
+Keep the same model, sampling, and context. Inspect the raw transcript for the
+cases that failed in native mode. Visible tool markup shows an attempted call,
+including when the native API gave no structured call. Parser bypass can also
+change constrained generation, so a difference is diagnostic evidence. Keep
+bypassed runs out of native score comparisons.
+
+These fixtures use stateful and multi-turn evaluation ideas from
+[BFCL v4](https://gorilla.cs.berkeley.edu/leaderboard) and
+[τ²-bench](https://github.com/sierra-research/tau2-bench).

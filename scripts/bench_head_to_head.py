@@ -36,6 +36,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import model_registry
+from model_policy import required_reasoning_fields
 import benchmark_profiles
 
 try:
@@ -340,6 +341,7 @@ def _infer(prompt: str, model_id: str, max_tokens: int = 512, temperature: float
         "temperature": temperature,
         "stream": True,
         "stream_options": {"include_usage": True},
+        **required_reasoning_fields(model_id),
     }
     text = ""
     thinking_buf = ""

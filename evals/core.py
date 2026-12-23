@@ -20,6 +20,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from scripts.model_policy import required_reasoning_effort
+
 
 @dataclass(frozen=True)
 class Case:
@@ -37,7 +39,7 @@ class Case:
     # request is byte-identical to what it was before tools existed, so adding
     # this field cannot perturb any existing eval's measurement.
     tools: Tuple[Dict[str, Any], ...] = ()
-    tool_choice: str = ""
+    tool_choice: str | Dict[str, Any] = ""
     # A prebuilt conversation, used by cases that must start mid-trajectory —
     # "here is a tool result, now interpret it" cannot be expressed as one user
     # turn. When set it replaces the system+prompt pair entirely.
@@ -76,10 +78,15 @@ class Response:
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     arguments_unparseable: int = 0
     reasoning_content: str = ""
+    tool_envelope_error: str = ""
 
     @property
     def ok(self) -> bool:
         return not self.error
+
+    @property
+    def truncated(self) -> bool:
+        return self.ok and self.finish_reason in ("length", "max_tokens")
 
     @property
     def truncated_before_answer(self) -> bool:
@@ -98,7 +105,7 @@ class Response:
             self.ok
             and not self.text.strip()
             and not self.tool_calls
-            and self.finish_reason == "length"
+            and self.truncated
         )
 
 
@@ -137,7 +144,7 @@ class Eval:
     run_cases: Optional[Callable[..., List[Tuple[Score, "Response"]]]] = None
 
 
-def _parse_tool_calls(message: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], int]:
+def _parse_tool_calls(message: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], int, str]:
     """Normalize `message.tool_calls` and count arguments that would not decode.
 
     Every OpenAI-compatible server transports tool arguments as a JSON *string*,
@@ -146,11 +153,21 @@ def _parse_tool_calls(message: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], in
     would turn the most interesting failure mode a quantized model has — valid
     shape, invalid content — into an invisible one.
     """
-    raw_calls = message.get("tool_calls") or []
+    raw_calls = message.get("tool_calls")
+    if raw_calls is None:
+        return [], 0, ""
+    if not isinstance(raw_calls, list):
+        return [], 0, "tool_calls is not an array"
     calls: List[Dict[str, Any]] = []
     unparseable = 0
+    envelope_error = ""
     for raw in raw_calls:
-        function = (raw or {}).get("function") or {}
+        if not isinstance(raw, dict) or not isinstance(raw.get("function"), dict):
+            envelope_error = "tool call has no function object"
+            continue
+        function = raw["function"]
+        if raw.get("type", "function") != "function":
+            envelope_error = "tool call has a non-function type"
         raw_args = function.get("arguments")
         parsed: Optional[Any] = None
         if isinstance(raw_args, dict):
@@ -166,7 +183,7 @@ def _parse_tool_calls(message: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], in
             "arguments": parsed,
             "raw_arguments": raw_args if isinstance(raw_args, str) else json.dumps(raw_args or {}),
         })
-    return calls, unparseable
+    return calls, unparseable, envelope_error
 
 
 class EvalClient:
@@ -183,12 +200,19 @@ class EvalClient:
         api_key: str = "",
         timeout: int = 600,
         enable_thinking: Optional[bool] = False,
+        reasoning_effort: Optional[str] = None,
+        server_sampling: bool = False,
+        opener=None,
     ) -> None:
         self.api_base = api_base.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
-        self.enable_thinking = enable_thinking
+        self.server_sampling = server_sampling
+        self._open = opener or urllib.request.urlopen
+        self.reasoning_effort = required_reasoning_effort(model) or reasoning_effort
+        self.enable_thinking = (enable_thinking if self.reasoning_effort is None
+                                else self.reasoning_effort != "off")
 
     def _headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -215,10 +239,10 @@ class EvalClient:
             "model": self.model,
             "messages": messages,
             "max_tokens": case.max_tokens,
-            "temperature": case.temperature,
-            "top_p": case.top_p,
             "stream": False,
         }
+        if not self.server_sampling:
+            payload.update(temperature=case.temperature, top_p=case.top_p)
         if case.tools:
             payload["tools"] = [dict(t) for t in case.tools]
             if case.tool_choice:
@@ -232,6 +256,9 @@ class EvalClient:
             payload["chat_template_kwargs"] = {
                 "enable_thinking": self.enable_thinking,
             }
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
+            payload["chat_template_kwargs"]["reasoning_effort"] = self.reasoning_effort
         body = json.dumps(payload).encode()
         request = urllib.request.Request(
             f"{self.api_base}/chat/completions", data=body, method="POST", headers=self._headers()
@@ -239,7 +266,7 @@ class EvalClient:
 
         start = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as raw:
+            with self._open(request, timeout=self.timeout) as raw:
                 data = json.loads(raw.read())
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
@@ -257,7 +284,7 @@ class EvalClient:
         # size explains a truncated answer, so it is recorded.
         reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
         usage = data.get("usage") or {}
-        calls, unparseable = _parse_tool_calls(message)
+        calls, unparseable, envelope_error = _parse_tool_calls(message)
         return Response(
             text=text,
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
@@ -268,6 +295,7 @@ class EvalClient:
             reasoning_content=reasoning,
             tool_calls=calls,
             arguments_unparseable=unparseable,
+            tool_envelope_error=envelope_error,
         )
 
     def probe(self, wait_s: int = 0) -> Optional[str]:

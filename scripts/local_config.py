@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -31,8 +32,13 @@ def _defaults() -> dict[str, Any]:
             "llamacpp": {"base_url": "http://127.0.0.1:8080/v1"},
             "mlx": {"base_url": "http://127.0.0.1:8085/v1"},
             "lmstudio": {"base_url": "http://127.0.0.1:1234/v1"},
+            "omlx": {"base_url": "http://127.0.0.1:18333/v1"},
         },
         "serving": {
+            "omlx": {
+                "binary": "/Applications/oMLX.app/Contents/MacOS/omlx-cli",
+                "base_path": Path.home() / ".omlx",
+            },
             "sampling": {
                 "repetition_penalty": 1.05,
                 "presence_penalty": 0.2,
@@ -60,6 +66,32 @@ def _path(value: str | Path, *, relative_to: Path = ROOT) -> Path:
 def _normalize(config: dict[str, Any]) -> dict[str, Any]:
     config["models"]["root"] = _path(config["models"]["root"])
     config["models"]["registry"] = _path(config["models"]["registry"])
+    omlx = config["serving"]["omlx"]
+    if not isinstance(omlx, dict):
+        raise ConfigError("serving.omlx must be a table")
+    for table, key in ((omlx, "default_model"), (config["serving"], "default_qwen")):
+        if key in table and (not isinstance(table[key], str) or not table[key].strip()):
+            raise ConfigError(f"Invalid serving selector: {key}")
+    for key in ("binary", "base_path"):
+        if not isinstance(omlx[key], (str, Path)) or not str(omlx[key]).strip():
+            raise ConfigError(f"Invalid serving.omlx.{key} path")
+        omlx[key] = _path(omlx[key])
+    llama = config["serving"].get("llamacpp", {})
+    if not isinstance(llama, dict) or not isinstance(llama.get("models", {}), dict):
+        raise ConfigError("serving.llamacpp.models must be a table of model families")
+    llama_models = llama.get("models", {})
+    for family, settings in llama_models.items():
+        section = f"serving.llamacpp.models.{family}"
+        if not isinstance(settings, dict):
+            raise ConfigError(f"{section} must be a table")
+        if "binary" in settings:
+            binary = settings["binary"]
+            if not isinstance(binary, str) or not binary.strip():
+                raise ConfigError(f"Invalid binary path for {section}")
+            settings["binary"] = _path(binary)
+        ctx = settings.get("context_tokens", 0)
+        if type(ctx) is not int or ctx < 0:
+            raise ConfigError(f"Invalid context_tokens for {section}")
 
     projects: list[dict[str, Any]] = []
     for raw in config.get("external_projects", []):
@@ -121,17 +153,32 @@ def endpoint_host_port(config: dict[str, Any], name: str) -> tuple[str, int]:
     return parsed.hostname, parsed.port
 
 
+def llamacpp_model_settings(config: dict[str, Any], family_id: str) -> dict[str, Any]:
+    return config["serving"].get("llamacpp", {}).get("models", {}).get(family_id, {})
+
+
+def llamacpp_server_binary(config: dict[str, Any], family_id: str, variant_binary: str = "") -> Path | None:
+    """Resolve the server for this model, including an exact variant override."""
+    binary = (os.environ.get("MODEL_SERVER_BINARY") or variant_binary
+              or llamacpp_model_settings(config, family_id).get("binary")
+              or shutil.which("llama-server"))
+    return _path(binary) if binary else None
+
+
 def shell_values(config: dict[str, Any]) -> dict[str, str]:
     values = {
         "LOCAL_MODEL_ROOT": str(config["models"]["root"]),
         "LOCAL_MODEL_REGISTRY": str(config["models"]["registry"]),
     }
-    for service in ("llamacpp", "mlx", "lmstudio"):
+    for service in ("llamacpp", "mlx", "lmstudio", "omlx"):
         host, port = endpoint_host_port(config, service)
         prefix = f"LOCAL_{service.upper()}"
         values[f"{prefix}_HOST"] = host
         values[f"{prefix}_PORT"] = str(port)
         values[f"{prefix}_BASE_URL"] = endpoint(config, service)
+    omlx = config["serving"]["omlx"]
+    values["LOCAL_OMLX_BINARY"] = str(omlx["binary"])
+    values["LOCAL_OMLX_BASE_PATH"] = str(omlx["base_path"])
     sampling = config.get("serving", {}).get("sampling", {})
     if "repetition_penalty" in sampling:
         values["LOCAL_DEFAULT_REPETITION_PENALTY"] = str(sampling["repetition_penalty"])

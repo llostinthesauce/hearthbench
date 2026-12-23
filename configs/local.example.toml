@@ -1,15 +1,24 @@
 version = 1
 
 [models]
-# LM Studio is the canonical model store on this Mac.
+# LM Studio is the canonical model store.
 root = "~/.lmstudio/models"
 registry = "configs/models.local.json"
 
+# Optional stock model for scripts/qwen_helper.py.
+# [serving]
+# default_qwen = "qwen4"
+
 [serving.sampling]
-# Server-side penalty defaults; serve_local.sh passes them to every launch.
+# Fallback values. Model-specific sampling recipes take precedence.
 repetition_penalty = 1.05
 presence_penalty = 0.2
 repetition_context_size = 2048
+
+# Optional machine-specific launch overrides keyed by catalog family.
+# [serving.llamacpp.models.qwen4_35b_moe]
+# binary = "/path/to/an/alternate/llama-server"
+# context_tokens = 262144
 
 [endpoints.llamacpp]
 base_url = "http://127.0.0.1:8080/v1"
@@ -20,9 +29,26 @@ base_url = "http://127.0.0.1:8085/v1"
 [endpoints.lmstudio]
 base_url = "http://127.0.0.1:1234/v1"
 
+[endpoints.omlx]
+base_url = "http://127.0.0.1:18333/v1"
+
+# Optional overrides for the installed oMLX app and its dedicated data folder.
+# [serving.omlx]
+# Opt in only after configuring this alias as the oMLX default with xhigh locked.
+# default_model = "muse15"
+# binary = "/Applications/oMLX.app/Contents/MacOS/omlx-cli"
+# base_path = "~/.omlx"
+
 # Register specialized private apps without moving them or committing paths.
 # [[external_projects]]
 # name = "example-context-app"
 # path = "/absolute/path/to/local"
 # model = "qwen3_27b_dense"
 # kind = "direct-mlx-kv-cache"
+#
+# Or let `llm doctor` ask an app which model it would use. The command runs in
+# path/route_dir and prints JSON: {"backend": "llamacpp", "path": "/abs/model.gguf"}.
+# [[external_projects]]
+# name = "example-client"
+# path = "/absolute/path/to/client"
+# route_command = ["./bin/client", "route"]

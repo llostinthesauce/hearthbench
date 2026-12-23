@@ -3,19 +3,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+import daily_model
 import local_config
+import pi_config
 import model_registry
 import serving_runtime
 from model_files import is_complete_gguf, is_complete_mlx
 
 
-ACTIVE_ENDPOINTS = ("llamacpp", "mlx", "lmstudio")
+ACTIVE_ENDPOINTS = ("llamacpp", "mlx", "lmstudio", "omlx")
 
 
 @dataclass(frozen=True)
@@ -169,6 +173,28 @@ def check_runtime_commands(
     return checks
 
 
+def _consumer_route(project: dict, path: Path) -> Check:
+    """Ask the configured consumer to resolve its default without starting a server."""
+    name = project["name"]
+    command = project.get("route_command")
+    if not (isinstance(command, list) and command and all(isinstance(part, str) for part in command)):
+        return Check("project.route_invalid", "FAIL", f"{name}: route_command must be a list of strings")
+    command = [os.path.expanduser(command[0]), *command[1:]]
+    try:
+        proc = subprocess.run(command, cwd=path / project.get("route_dir", ""), capture_output=True, text=True, timeout=15, check=True)
+        route = json.loads(proc.stdout)
+        backend = route["backend"]
+        if backend == "external":
+            return Check("project.external_route", "OK", f"{name}: configured external provider")
+        weights = Path(route["path"]).expanduser()
+        complete = {"mlx": is_complete_mlx, "llamacpp": is_complete_gguf}[backend]
+        if weights.is_absolute() and complete(weights):
+            return Check("project.model_route", "OK", f"{name}: {backend} · {weights.name}")
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        pass
+    return Check("project.model_route_failed", "FAIL", f"{name}: cannot resolve a usable configured model. Check its model selection.")
+
+
 def check_external_projects(config: dict[str, Any]) -> list[Check]:
     checks: list[Check] = []
     projects = config.get("external_projects", [])
@@ -187,6 +213,7 @@ def check_external_projects(config: dict[str, Any]) -> list[Check]:
             alias for alias, target in model_registry.LEGACY_ALIASES.items()
             if target == family_id
         )
+        known_models.update(family.get("aliases", []))
     for project in projects:
         path = Path(project["path"])
         name = str(project["name"])
@@ -195,6 +222,9 @@ def check_external_projects(config: dict[str, Any]) -> list[Check]:
                 "project.missing", "WARN", f"External project is missing: {name} ({path})",
                 {"model": project.get("model", ""), "kind": project.get("kind", "")},
             ))
+            continue
+        if "route_command" in project:
+            checks.append(_consumer_route(project, path))
             continue
         model = str(project.get("model", ""))
         if model and model not in known_models:
@@ -262,9 +292,22 @@ def check_serving_runtime(
     return checks
 
 
+def check_pi_config(config: dict[str, Any]) -> list[Check]:
+    try:
+        changes = pi_config.sync(config)
+    except (ValueError, OSError) as exc:
+        return [Check("pi.config", "FAIL", f"Pi configuration invalid: {exc}")]
+    if changes:
+        return [Check("pi.config", "WARN", "Pi configuration drift; preview with `llm pi sync`", {"paths": changes})]
+    daily = daily_model.alias(config)
+    detail = f" · default oMLX/{daily}" if daily else ""
+    return [Check("pi.config", "OK", "Pi local providers and defaults match the core" + detail)]
+
+
 def run(config: dict[str, Any]) -> list[Check]:
     return [
         *check_endpoint_safety(config),
+        *check_pi_config(config),
         *check_serving_runtime(),
         *check_runtime_commands(),
         *check_models(config),

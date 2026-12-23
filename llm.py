@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import urllib.request
@@ -38,12 +39,14 @@ SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import model_registry  # noqa: E402  (after sys.path insert)
+import daily_model  # noqa: E402
 import discover_models  # noqa: E402
 import local_config  # noqa: E402
 import local_doctor  # noqa: E402
 import runtime_versions  # noqa: E402
 import benchmark_profiles  # noqa: E402
 import shortcuts  # noqa: E402
+import pi_config  # noqa: E402
 import serving_lifecycle  # noqa: E402
 import serving_runtime  # noqa: E402
 
@@ -57,9 +60,11 @@ SERVICES = (
     ("llamacpp", "llama.cpp"),
     ("mlx", "direct MLX"),
     ("lmstudio", "LM Studio"),
+    ("omlx", "oMLX"),
 )
 
 BACKENDS = ["llamacpp", "mlx", "mlx-kv", "mlx-vlm"]
+SERVE_BACKENDS = [*BACKENDS, "omlx"]
 
 
 def _python() -> str:
@@ -96,8 +101,17 @@ def collect_status(
     return rows
 
 
+def _config_path(args: argparse.Namespace) -> Path:
+    return Path(getattr(args, "config", local_config.default_config_path())).expanduser().resolve()
+
+
 def _load_local(args: argparse.Namespace) -> dict:
-    return local_config.load_config(getattr(args, "config", local_config.DEFAULT_CONFIG))
+    return local_config.load_config(_config_path(args))
+
+
+def _service_states(config: dict) -> list[serving_lifecycle.PortState]:
+    ports = tuple((local_config.endpoint_host_port(config, key)[1], label) for key, label in SERVICES)
+    return serving_lifecycle.inspect(ports, omlx_port=local_config.endpoint_host_port(config, "omlx")[1])
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -111,16 +125,21 @@ def cmd_status(args: argparse.Namespace) -> None:
     print("─" * 78)
     print(f"  {'ENDPOINT':<13} {'STATE':<12} {'MODEL':<34} PORT")
     print("  " + "─" * 74)
-    for state in serving_lifecycle.inspect():
-        if state.up:
+    for state in _service_states(_load_local(args)):
+        if state.up and state.loaded_count == 0:
+            label = "idle"
+        elif state.up:
             label = "serving"
+        elif state.listening and not state.managed:
+            label = "occupied"
         elif state.listening:
             label = "loading"  # bound the port, not answering yet
         else:
             label = "stopped"
+        model = f"{state.loaded_count} loaded" if state.loaded_count else serving_lifecycle.model_label(state.model)
         print(
             f"  {state.label:<13} {label:<12} "
-            f"{serving_lifecycle.model_label(state.model):<34} {state.port}"
+            f"{model:<34} {state.port}"
         )
     print()
     report = serving_runtime.status()
@@ -136,16 +155,40 @@ def cmd_status(args: argparse.Namespace) -> None:
         print(f"  runtime: PROBLEM — {detail}.  Run `llm doctor` for detail.")
 
 
-def cmd_stop(args: argparse.Namespace) -> None:
-    """Stop model servers started from this machine.
+def _backend_port(config: dict, backend: str) -> int:
+    endpoint = "mlx" if backend.startswith("mlx") else backend
+    return local_config.endpoint_host_port(config, endpoint)[1]
 
-    :1234 is skipped unless named explicitly: LM Studio manages that port and
-    the owner did not start it from here.
-    """
-    if args.port:
-        targets = [int(args.port)]
+
+def _lmstudio_port(config: dict) -> int:
+    return local_config.endpoint_host_port(config, "lmstudio")[1]
+
+
+def _selected_port(value: str | None, default: int) -> int:
+    if value is None:
+        return default
+    if not value.isascii() or not value.isdecimal() or len(value) > 5 or not 1 <= int(value) <= 65535:
+        raise SystemExit(f"Invalid TCP port: {value}")
+    return int(value)
+
+
+def _protect_lmstudio(config: dict, port: int) -> None:
+    if port in (1234, _lmstudio_port(config)):
+        raise SystemExit(f"Port {port} belongs to LM Studio.")
+
+
+def cmd_stop(args: argparse.Namespace) -> None:
+    """Stop local model servers whose process identity can be verified."""
+    config = _load_local(args)
+    omlx_port = _backend_port(config, "omlx")
+    if args.port is not None:
+        targets = [_selected_port(args.port, 0)]
+        _protect_lmstudio(config, targets[0])
     elif args.all:
-        targets = [state.port for state in serving_lifecycle.inspect() if state.owned]
+        targets = list(dict.fromkeys(
+            state.port for state in _service_states(config)
+            if state.owned and state.port != _lmstudio_port(config)
+        ))
         if not targets:
             print("Nothing to stop.")
             return
@@ -154,45 +197,63 @@ def cmd_stop(args: argparse.Namespace) -> None:
 
     failed = False
     for port in targets:
-        ok, message = serving_lifecycle.stop(port)
+        ok, message = serving_lifecycle.stop(port, require_omlx=True if port == omlx_port else None)
         print(("  " if ok else "  FAILED: ") + message)
         failed = failed or not ok
     raise SystemExit(1 if failed else 0)
 
 
 def cmd_use(args: argparse.Namespace) -> None:
-    """Switch the model on a port: stop what is there, then serve the new one.
-
-    This is the "select a model" verb. It execs `serve` at the end, so the
-    server takes over this process and Ctrl-C reaches it directly.
-    """
-    port = int(args.port or 8085)
-    ok, message = serving_lifecycle.stop(port)
-    if not ok:
-        raise SystemExit(message)
-    print(f"  {message}")
+    """Validate the launcher command, then replace a managed server on its port."""
+    config = _load_local(args)
+    args.backend = _serve_backend(args, config)
+    port = _selected_port(args.port, _backend_port(config, args.backend))
+    _protect_lmstudio(config, port)
+    if port == _backend_port(config, "omlx"):
+        raise SystemExit("Choose the oMLX model in the client. The oMLX port serves the configured catalog.")
     args.port = str(port)
-    cmd_serve(args)
+    cmd_serve(args, replace_current=True)
 
 
 def cmd_restart(args: argparse.Namespace) -> None:
-    """Restart a port with whatever it is already serving.
+    """Restart an active managed server with its existing launch settings."""
+    config = _load_local(args)
+    fallback = "omlx" if daily_model.alias(config) else "mlx"
+    port = _selected_port(args.port, _backend_port(config, args.backend or fallback))
+    _protect_lmstudio(config, port)
+    omlx = args.backend == "omlx" or port == _backend_port(config, "omlx")
+    if omlx and args.backend not in (None, "omlx"):
+        raise SystemExit("Use --backend omlx to restart the oMLX port.")
+    pids = serving_lifecycle.port_pids(port)
+    listeners = serving_lifecycle.managed_listeners(port, pids, require_omlx=True if omlx else None)
 
-    Useful after interrupting a generation: an MLX server that served an
-    aborted request has been observed running two orders of magnitude slower
-    on prompt processing until restarted.
-    """
-    port = int(args.port or 8085)
-    _, model = serving_lifecycle.probe(port)
-    if not model:
-        raise SystemExit(
-            f"Nothing is serving on {port}, or it does not report a model. "
-            f"Use `llm use <model> --port {port}` to choose one explicitly."
-        )
-    print(f"  restarting {port} with {serving_lifecycle.model_label(model)}")
-    args.selector = model
-    args.port = str(port)
-    cmd_use(args)
+    # A legacy oMLX process can replace its argv with a title. The catalog
+    # launcher validates the configured app and settings before replacing it.
+    legacy_catalog = (args.backend in (None, "omlx") and len(listeners) == 1
+                      and listeners[0].launch.backend == "omlx" and not listeners[0].launch.argv)
+    if (omlx and not pids) or legacy_catalog:
+        args.backend = "omlx"
+        args.port = str(port)
+        cmd_serve(args, replace_current=True)
+        return
+    if len(listeners) != 1:
+        raise SystemExit(f"Port {port} needs one managed listener to restart it.")
+    launch = listeners[0].launch
+    if args.backend and args.backend != launch.backend:
+        args.selector = launch.model
+        args.port = str(port)
+        if not args.selector:
+            raise SystemExit(f"Port {port} serves the oMLX catalog. Choose its model in the client.")
+        cmd_use(args)
+        return
+
+    launch = serving_lifecycle.restart_launch(launch, host=args.host, context=args.ctx)
+    if args.dry_run:
+        print("DRY RUN:", shlex.join(launch.argv))
+        return
+    print(f"  restarting {port} with {serving_lifecycle.model_label(launch.model)}", flush=True)
+    serving_lifecycle.launch_on_port(launch, lmstudio_port=_lmstudio_port(config),
+                                     replace_current=True, expected=tuple(listeners))
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +262,23 @@ def cmd_restart(args: argparse.Namespace) -> None:
 
 def cmd_list(args: argparse.Namespace) -> None:
     backend_filter = getattr(args, "backend", "auto")
-    registry = Path(_load_local(args)["models"]["registry"])
-    rows = model_registry.iter_models(registry)
+    config = _load_local(args)
+    if backend_filter in ("auto", "omlx") and (daily := daily_model.selected(config)):
+        print(f"Default · oMLX · {daily.alias} ({daily.artifact}) · {daily.effort} · "
+              f"{daily.context:,} context / {daily.output:,} generation")
+    if backend_filter in ("auto", "omlx"):
+        for key in daily_model.CATALOG:
+            if key == daily_model.alias(config):
+                continue
+            if entry := daily_model.catalog_entry(config, key):
+                print(f"Catalog · oMLX · {key} ({entry['artifact']}) · {entry['reasoning_effort']} · "
+                      f"{entry['context_tokens']:,} context / {entry['max_tokens']:,} generation")
+    if backend_filter == "omlx":
+        return
+    registry = Path(config["models"]["registry"])
+    rows = model_registry.iter_models(registry, machine_config=config)
     if backend_filter != "auto":
         rows = [r for r in rows if r["backend"] == backend_filter]
-
     print(f"{'BACKEND':<9} {'FAMILY':<22} {'QUANT':<8} {'ON-DISK':<8} ALIASES / PATH")
     print("─" * 100)
     for r in rows:
@@ -231,12 +304,30 @@ def sync_models(config: dict, *, catalog: Path = discover_models.DEFAULT_CATALOG
 def cmd_models_inspect(args: argparse.Namespace) -> None:
     from model_policy import resolve_policy
     config = _load_local(args)
+    key = daily_model.catalog_alias(args.selector, backend=args.backend, default=daily_model.alias(config))
+    if args.backend in (None, "omlx") and key:
+        if not (entry := daily_model.catalog_entry(config, key)):
+            raise SystemExit(f"No complete matching profile for {key} in oMLX.")
+        print(json.dumps(entry, indent=2))
+        return
+    if args.backend == "omlx" or (not args.backend and args.selector == daily_model.alias(config)):
+        daily = daily_model.selected(config)
+        if not daily or args.selector not in {"qwen4", daily.alias, daily.artifact}:
+            raise SystemExit("No configured daily oMLX model matches this selector.")
+        print(json.dumps({"backend": "omlx", "model": daily.alias, "artifact": daily.artifact,
+                          "context_tokens": daily.context, "max_tokens": daily.output,
+                          "reasoning_effort": daily.effort}, indent=2))
+        return
     registry = Path(config["models"]["registry"])
     backend = args.backend or _auto_backend(args.selector, registry)
     if backend is None:
         raise SystemExit(f"No model found for {args.selector!r}. Run `llm models sync`.")
     row = model_registry.resolve(args.selector, backend, registry)
-    print(json.dumps(resolve_policy(row["path"], backend), indent=2))
+    policy = resolve_policy(row["path"], backend)
+    if backend == "llamacpp":
+        settings = local_config.llamacpp_model_settings(config, policy["family_id"])
+        policy["context_tokens"] = settings.get("context_tokens") or policy["declared_context"]
+    print(json.dumps(policy, indent=2))
 
 
 def cmd_models_sync(args: argparse.Namespace) -> None:
@@ -253,8 +344,21 @@ def cmd_doctor(args: argparse.Namespace) -> None:
 
 
 def cmd_update(args: argparse.Namespace) -> None:
-    statuses = runtime_versions.check_all()
+    statuses = runtime_versions.check_all(_load_local(args))
     print(runtime_versions.as_json(statuses) if args.json else runtime_versions.format_text(statuses))
+
+
+def cmd_pi(args: argparse.Namespace) -> None:
+    try:
+        changes = pi_config.sync(_load_local(args), apply=getattr(args, "apply", False))
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"Pi configuration: {exc}") from exc
+    print("\n".join(changes) if changes else "Pi configuration already aligned.")
+    if changes:
+        if args.pi_command == "check":
+            raise SystemExit(1)
+        if not args.apply:
+            print("Preview only. Re-run with --apply to write after dated backups.")
 
 
 def cmd_shortcuts_sync(args: argparse.Namespace) -> None:
@@ -280,18 +384,55 @@ def _auto_backend(selector: str, registry: Path) -> str | None:
     return None
 
 
-def cmd_serve(args: argparse.Namespace) -> None:
+def _serve_backend(args: argparse.Namespace, config: dict) -> str:
+    if args.backend:
+        return args.backend
+    if backend := _auto_backend(args.selector, Path(config["models"]["registry"])):
+        return backend
+    path = Path(os.path.expandvars(args.selector)).expanduser()
+    if path.is_file() and path.suffix.lower() == ".gguf":
+        return "llamacpp"
+    if path.is_dir() and (path / "config.json").is_file():
+        return "mlx"
+    raise SystemExit(
+        f"No on-disk model found for '{args.selector}'. "
+        f"Run `llm list` to see what is available."
+    )
+
+
+def cmd_serve(args: argparse.Namespace, *, replace_current: bool = False) -> None:
     selector: str | None = args.selector
     backend:  str | None = args.backend
     config = _load_local(args)
-    os.environ["LOCAL_AI_CONFIG"] = str(args.config)
+    os.environ["LOCAL_AI_CONFIG"] = str(_config_path(args))
 
     if getattr(args, "list", False):
         cmd = [sys.executable, str(MENU_PY), "--list"]
-        os.execv(sys.executable, cmd)
+        return os.execv(sys.executable, cmd)
+
+    pick = getattr(args, "pick", False)
+    if pick and (selector or backend == "omlx"):
+        raise SystemExit("--pick takes no model and lists direct backends only.")
+    alias = daily_model.alias(config)
+    key = daily_model.catalog_alias(selector, backend=backend, default=alias)
+    if backend in (None, "omlx") and key:
+        if not daily_model.catalog_entry(config, key):
+            raise SystemExit(f"No complete matching profile for {key} in oMLX.")
+        print(f"oMLX catalog · request model '{key}' in your client to load it", flush=True)
+        selector = None
+        args.backend = backend = "omlx"
+    elif alias and not pick and ((not backend and selector in (None, alias))
+                               or (backend == "omlx" and selector)):
+        daily = daily_model.selected(config)
+        if selector and selector not in {"qwen4", daily.alias, daily.artifact}:
+            raise SystemExit("That selector is not the configured oMLX default. Select a catalog model in the client.")
+        selector = None
+        print(f"Default · oMLX · {daily.alias} · {daily.effort} · "
+              f"{daily.context:,} context / {daily.output:,} generation · loads on demand", flush=True)
+        args.backend = backend = "omlx"
 
     # No selector → hand off to the interactive menu (it handles model + backend pick).
-    if not selector:
+    if not selector and backend != "omlx":
         cmd = [sys.executable, str(MENU_PY)]
         if backend:
             cmd += ["--backend", backend]
@@ -303,19 +444,18 @@ def cmd_serve(args: argparse.Namespace) -> None:
             cmd.append("--dry-run")
         if getattr(args, "ctx", None) is not None:
             cmd += ["--ctx", str(args.ctx)]
-        os.execv(sys.executable, cmd)  # replaces this process
+        return os.execv(sys.executable, cmd)  # replaces this process
 
-    # Selector given without backend → auto-detect.
-    if not backend:
-        backend = _auto_backend(selector, Path(config["models"]["registry"]))
-        if backend is None:
-            raise SystemExit(
-                f"No on-disk model found for '{selector}'. "
-                f"Run `llm list` to see what is available."
-            )
+    backend = _serve_backend(args, config)
 
     # Direct launch via serve_local.sh — os.execv so signals reach the server.
-    cmd = [str(SERVE_SH), selector, "--backend", backend]
+    cmd = [str(SERVE_SH)]
+    if selector:
+        path = Path(os.path.expandvars(selector)).expanduser()
+        if path.is_file() or (path / "config.json").is_file():
+            selector = str(path.absolute())
+        cmd.append(selector)
+    cmd += ["--backend", backend]
     if args.port:
         cmd.append(args.port)
     if args.host:
@@ -324,6 +464,8 @@ def cmd_serve(args: argparse.Namespace) -> None:
         cmd.append("--dry-run")
     if getattr(args, "ctx", None) is not None:
         cmd += ["--ctx", str(args.ctx)]
+    if replace_current and not args.dry_run:
+        cmd.append("--replace-managed")
     os.execv(str(SERVE_SH), cmd)
 
 
@@ -332,6 +474,23 @@ def cmd_serve(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_bench(args: argparse.Namespace) -> None:
+    if args.fetch and args.suite != "challenge":
+        raise SystemExit("--fetch only applies to llm bench challenge.")
+    if args.suite in ("work", "challenge"):
+        if (args.profile or args.profile_info or args.prepare_tokenizer or args.url or args.server_command
+                or args.no_thinking or args.max_pass or args.temperature is not None):
+            raise SystemExit("Work runs use managed loopback servers and their daily policies. See llm bench --help.")
+        import bench_work
+        if not args.dry_run:
+            busy = [str(state.port) for state in _service_states(_load_local(args))
+                    if state.owned and state.loaded_count != 0]
+            if busy:
+                raise SystemExit("A managed server is running on " + ", ".join(busy)
+                                 + ". Finish that session before starting another model. See llm status.")
+        bench_work.run(args, _load_local(args))
+        return
+    if args.compare or args.repeats != 1:
+        raise SystemExit("--compare and --repeats apply to llm bench work.")
     if args.profile_info:
         document = benchmark_profiles.load_profiles()
         profile = benchmark_profiles.get_profile(document, args.profile_info)
@@ -405,6 +564,7 @@ def cmd_smoke(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_web(args: argparse.Namespace) -> None:
+    os.environ["LOCAL_AI_CONFIG"] = str(_config_path(args))
     cmd = [_python(), str(WEB_PY)]
     if args.host:
         cmd += ["--host", args.host]
@@ -433,9 +593,11 @@ def main(argv: list[str] | None = None) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 examples:
-  llm serve                          # interactive model + backend picker
+  llm serve                          # configured daily server, otherwise the picker
+  llm serve --pick                   # interactive model + backend picker
   llm serve gemma26                  # auto-detect backend
   llm serve gemma26 --backend mlx-kv # mlx_vlm + KV q8 turboquant
+  llm serve --backend omlx           # loopback oMLX catalog, models load on demand
   llm serve gemma26 --dry-run
   llm bench
   llm smoke
@@ -452,15 +614,16 @@ examples:
   llm web                          # browser control surface
 """,
     )
-    ap.add_argument("--config", type=Path, default=local_config.DEFAULT_CONFIG,
+    ap.add_argument("--config", type=Path, default=local_config.default_config_path(),
                     help="Machine configuration (default: configs/local.toml)")
     sub = ap.add_subparsers(dest="command", required=True)
 
     # -- serve ----------------------------------------------------------------
     sp = sub.add_parser("serve", help="Launch a model server")
     sp.add_argument("selector", nargs="?",
-                    help="Model alias, family id, or path (omit for interactive picker)")
-    sp.add_argument("--backend", choices=BACKENDS,
+                    help="Model alias, family id, or path (omit for the configured daily server)")
+    sp.add_argument("--pick", action="store_true", help="Open the interactive direct model picker")
+    sp.add_argument("--backend", choices=SERVE_BACKENDS,
                     help="Serving backend (auto-detected when omitted)")
     sp.add_argument("--port",  help="Port override")
     sp.add_argument("--host",  help="Host override (default: 127.0.0.1)")
@@ -479,20 +642,24 @@ examples:
     usp.add_argument("selector", help="Model alias, family id, or path")
     usp.add_argument("--backend", choices=BACKENDS,
                      help="Serving backend (auto-detected when omitted)")
-    usp.add_argument("--port", help="Port to take over (default: 8085)")
+    usp.add_argument("--port", help="Port to take over (default: configured port for the chosen backend)")
     usp.add_argument("--host", help="Host override (default: 127.0.0.1)")
     usp.add_argument("--dry-run", action="store_true")
     usp.set_defaults(func=cmd_use, list=False)
 
     rsp = sub.add_parser("restart", help="Restart a port with the model it already serves")
-    rsp.add_argument("--port", help="Port to restart (default: 8085)")
-    rsp.add_argument("--backend", choices=BACKENDS, help="Override the detected backend")
+    rsp.add_argument("--port", help="Port to restart (default: selected backend or configured daily server)")
+    rsp.add_argument("--backend", choices=SERVE_BACKENDS, help="Override the detected backend")
     rsp.add_argument("--host", help="Host override (default: 127.0.0.1)")
     rsp.add_argument("--dry-run", action="store_true")
     rsp.set_defaults(func=cmd_restart, list=False, selector=None)
 
     # -- bench ----------------------------------------------------------------
-    bp = sub.add_parser("bench", help="Run the interactive benchmark TUI")
+    bp = sub.add_parser("bench", help="Run work samples, a speed profile, or the interactive TUI")
+    bp.add_argument("suite", nargs="?", choices=["work", "challenge"], help="Daily work or six safe challenge categories")
+    bp.add_argument("--fetch", action="store_true", help="Allow missing challenge JSON samples to be cached")
+    bp.add_argument("--compare", help="Second local model for paired work (e.g. qwen4 for GGUF)")
+    bp.add_argument("--repeats", type=int, default=1, help="Matched work rounds with new seeded fixtures")
     bp.add_argument("--results-dir", type=Path,
                     help="Where to write CSV results (default: results/)")
     bp.add_argument("--max-pass", action="store_true",
@@ -504,12 +671,12 @@ examples:
                     help="Execute versioned streaming service workloads")
     bp.add_argument("--prepare-tokenizer", action="store_true", help="Download the public measurement tokenizer once")
     bp.add_argument("--url", help="Loopback OpenAI-compatible endpoint for profile measurement")
-    bp.add_argument("--model", help="Model ID exposed by the service")
+    bp.add_argument("--model", help="Service model ID, or registry selector for work (default: daily oMLX alias)")
     bp.add_argument("--server-command", help="Quoted foreground command owned by the profile runner; required for cold batches")
     bp.add_argument("--temperature", type=float)
     bp.add_argument("--timeout", type=float)
     bp.add_argument("--seed", type=int)
-    bp.add_argument("--no-thinking", action="store_true", help="Request thinking disabled for service performance tests")
+    bp.add_argument("--no-thinking", action="store_true", help="Disable thinking in service tests for adjustable models. Qwen4 always uses xhigh.")
     bp.add_argument("--dry-run", action="store_true", help="Inspect a profile without launching or measuring")
     bp.set_defaults(func=cmd_bench)
 
@@ -533,7 +700,7 @@ examples:
 
     # -- list -----------------------------------------------------------------
     lp = sub.add_parser("list", help="List models from the registry")
-    lp.add_argument("--backend", choices=["auto", "llamacpp", "mlx"], default="auto")
+    lp.add_argument("--backend", choices=["auto", "llamacpp", "mlx", "omlx"], default="auto")
     lp.set_defaults(func=cmd_list)
 
     # -- status ---------------------------------------------------------------
@@ -556,15 +723,22 @@ examples:
     mp = sub.add_parser("models", help="Inspect or refresh the generated model registry")
     model_sub = mp.add_subparsers(dest="models_command", required=True)
     mlp = model_sub.add_parser("list", help="List registered models")
-    mlp.add_argument("--backend", choices=["auto", "llamacpp", "mlx"], default="auto")
+    mlp.add_argument("--backend", choices=["auto", "llamacpp", "mlx", "omlx"], default="auto")
     mlp.set_defaults(func=cmd_list)
     mip = model_sub.add_parser("inspect", help="Show exact model context, sampling and source provenance as JSON")
     mip.add_argument("selector", help="Model alias, family, or exact path")
-    mip.add_argument("--backend", choices=["mlx", "llamacpp"])
+    mip.add_argument("--backend", choices=["mlx", "llamacpp", "omlx"])
     mip.set_defaults(func=cmd_models_inspect)
     msp = model_sub.add_parser("sync", help="Regenerate the registry from the configured LM Studio root")
     msp.add_argument("--known-only", action="store_true", help="Skip unmatched custom models")
     msp.set_defaults(func=cmd_models_sync)
+
+    pp = sub.add_parser("pi", help="Check or synchronize local Pi configuration")
+    pi_sub = pp.add_subparsers(dest="pi_command", required=True)
+    pi_sub.add_parser("check", help="Read-only drift check").set_defaults(func=cmd_pi)
+    psp = pi_sub.add_parser("sync", help="Preview managed local providers and defaults")
+    psp.add_argument("--apply", action="store_true", help="Write after dated backups")
+    psp.set_defaults(func=cmd_pi)
 
     # -- shortcuts ------------------------------------------------------------
     cp = sub.add_parser("shortcuts", help="Align splash and llama-serve shortcuts")
@@ -590,8 +764,10 @@ examples:
         ap.error("--ctx must be zero or positive")
     try:
         args.func(args)
+    except (local_config.ConfigError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
     except KeyboardInterrupt:
-        sys.exit(0)
+        sys.exit(130 if getattr(args, "suite", None) in ("work", "challenge") else 0)
 
 
 if __name__ == "__main__":

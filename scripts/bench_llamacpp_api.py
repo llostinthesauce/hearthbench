@@ -12,7 +12,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import sys
@@ -31,7 +30,7 @@ FIELDS = [
     "ctx_cap", "ctx_used", "prompt_tokens", "gen_tokens",
     "prompt_tps", "gen_tps", "ttft_s", "peak_mem_pct", "status",
     "quant", "concurrency", "mtp", "draft_tokens", "draft_accepted_tokens",
-    "draft_accept_rate", "token_count_method", "generated_text",
+    "draft_accept_rate", "token_count_method", "generated_text", "reasoning_effort",
 ]
 
 DEFAULT_COOLDOWN = 30
@@ -41,6 +40,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from prompts import PASSES, build_prompt_for_pass, context_budget_for_pass
 import memutil
+from model_policy import required_reasoning_fields
+from benchmark_csv import append_measurement
 
 
 class MemSampler:
@@ -59,11 +60,7 @@ class MemSampler:
 
 
 def _csv_append(row: dict, path: Path) -> None:
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        if new: w.writeheader()
-        w.writerow(row)
+    append_measurement(path, FIELDS, row)
 
 
 def run_benchmark(model_id: str, passes: list[dict], output_dir: Path,
@@ -75,7 +72,7 @@ def run_benchmark(model_id: str, passes: list[dict], output_dir: Path,
                   mtp: bool = False, top_k: int = 20) -> Path:
     run_id = str(uuid.uuid4())[:8]
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_csv = output_dir / f"llamacpp_api_{model_id}_{ts}.csv"
+    out_csv = output_dir / f"llamacpp_api_{Path(model_id).name}_{ts}.csv"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not dry_run:
@@ -113,7 +110,8 @@ def run_benchmark(model_id: str, passes: list[dict], output_dir: Path,
         payload = {"model": model_id, "messages": [{"role": "system", "content": system_msg},
             {"role": "user", "content": prompt_text}], "max_tokens": p["gen_tokens"],
             "temperature": temperature, "top_p": top_p, "top_k": top_k, "stream": True,
-            "stream_options": {"include_usage": True}}
+            "stream_options": {"include_usage": True},
+            **(required_reasoning_fields(model_id) or required_reasoning_fields(family))}
         request_timeout = max(600, min(3600, int(ctx_used / 100) + int(p["gen_tokens"] / 2)))
 
         def _run_streaming_pass(p: dict, attempt: int = 1) -> dict:
@@ -221,7 +219,8 @@ def run_benchmark(model_id: str, passes: list[dict], output_dir: Path,
             "mtp": "on" if mtp else "off", "draft_tokens": draft_tokens,
             "draft_accepted_tokens": draft_accepted_tokens,
             "draft_accept_rate": round(draft_accept_rate, 3),
-            "token_count_method": token_count_method, "generated_text": generated_text}, out_csv)
+            "token_count_method": token_count_method, "generated_text": generated_text,
+            "reasoning_effort": payload.get("reasoning_effort")}, out_csv)
 
         ok = status == "ok"
         print(f"  {'OK' if ok else 'FAIL'} {p['id']}: ttft {ttft:.2f}s · gen {tps:.1f} t/s · mem {peak:.0f}%")

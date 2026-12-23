@@ -43,6 +43,7 @@ if str(ROOT) not in sys.path:
 from evals.core import Case, EvalClient, Score  # noqa: E402
 from evals.datasets.fetch import FetchDisabled  # noqa: E402
 from evals.registry import EVALS, SUMMARIZERS, resolve  # noqa: E402
+from scripts.model_policy import required_reasoning_effort  # noqa: E402
 
 FIELDS = [
     "timestamp", "run_id", "model_name", "backend", "eval_name", "case_id",
@@ -95,6 +96,7 @@ def _case_row(case: Case, score: Score, response, eval_name: str, metric: str,
         # be counted as answering wrongly.
         "status": (
             "truncated_before_answer" if response.truncated_before_answer
+            else "truncated_partial_answer" if response.truncated
             else "ok" if response.ok
             else response.error[:120]
         ),
@@ -104,7 +106,7 @@ def _case_row(case: Case, score: Score, response, eval_name: str, metric: str,
         "repeat": case.meta.get("repeat", ""),
         "category": case.meta.get("category", ""),
         "response_chars": len(response.text),
-        "stop_reason": case.meta.get("stop_reason", ""),
+        "stop_reason": case.meta.get("stop_reason", response.finish_reason),
         "task_id": case.meta.get("task_id", ""),
     }
 
@@ -113,6 +115,10 @@ def _run_self_driven(spec, cases: List[Case], client: EvalClient, base: Dict[str
                      verbose: bool, run_kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Row-building for evals that executed their own trajectories."""
     started = time.perf_counter()
+    trace_dir = None
+    if spec.suite == "advanced_tools" and run_kwargs.get("transcript_dir") is not None:
+        trace_dir = Path(run_kwargs["transcript_dir"]) / base["run_id"] / spec.name
+        run_kwargs = {**run_kwargs, "transcript_dir": trace_dir}
     try:
         pairs = spec.run_cases(cases, client, **run_kwargs)
     except Exception as exc:  # noqa: BLE001 — one suite must not kill the matrix
@@ -131,8 +137,8 @@ def _run_self_driven(spec, cases: List[Case], client: EvalClient, base: Dict[str
         if verbose or not score.passed:
             print(f"    {case.case_id} · {'PASS' if score.passed else 'FAIL'} · {score.detail}", flush=True)
 
-    ok = [s for s, r in zip(scores, responses) if r.ok and not r.truncated_before_answer]
-    truncated = sum(1 for r in responses if r.truncated_before_answer)
+    ok = [s for s, r in zip(scores, responses) if r.ok and not r.truncated]
+    truncated = sum(r.truncated for r in responses)
     errors = sum(1 for r in responses if not r.ok)
     mean = sum(s.value for s in ok) / len(ok) if ok else 0.0
     strict = sum(1 for s in ok if s.passed) / len(ok) if ok else 0.0
@@ -144,7 +150,8 @@ def _run_self_driven(spec, cases: List[Case], client: EvalClient, base: Dict[str
         "cases": len(cases),
         "scored": len(ok),
         "errors": errors,
-        "truncated_before_answer": truncated,
+        "truncated_before_answer": sum(r.truncated_before_answer for r in responses),
+        "truncated_partial_answer": sum(r.truncated and not r.truncated_before_answer for r in responses),
         "mean_score": round(mean, 4),
         "strict_pass_rate": round(strict, 4),
         "wall_s": round(time.perf_counter() - started, 1),
@@ -152,6 +159,8 @@ def _run_self_driven(spec, cases: List[Case], client: EvalClient, base: Dict[str
     summarizer = SUMMARIZERS.get(spec.name)
     if summarizer is not None:
         summary["breakdown"] = summarizer(rows)
+    if trace_dir is not None:
+        summary["transcripts"] = str(trace_dir)
     print(f"  → {spec.name}: {spec.metric} {mean:.3f} · strict {strict:.3f} "
           f"· {len(ok)}/{len(cases)} scored · {errors} error(s) · {summary['wall_s']}s")
     return {"summary": summary, "rows": rows}
@@ -233,6 +242,8 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
         # time this suite met a llama-server that was still loading.
         if response.truncated_before_answer:
             state = f"TRUNCATED (all {response.completion_tokens} tokens went to reasoning)"
+        elif response.truncated:
+            state = "TRUNCATED (partial answer)"
         elif response.ok:
             state = "ok"
         else:
@@ -246,7 +257,7 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
 
     # A response that never reached an answer is a harness problem, not a wrong
     # answer. Scoring it would blame the model for a token budget we chose.
-    usable = [not r.truncated_before_answer for r in responses]
+    usable = [not r.truncated for r in responses]
 
     # Evals whose cases are only meaningful together (determinism) score in bulk.
     if spec.score_all is not None:
@@ -257,7 +268,7 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
             (scorer(case, response) if scorer is not None else spec.score(case, text))
             if (response.ok and ok_to_score)
             else Score(value=0.0, passed=False,
-                       detail="truncated before answer" if response.ok else response.error[:200])
+                       detail="generation truncated" if response.ok else response.error[:200])
             for case, text, response, ok_to_score in zip(cases, texts, responses, usable)
         ]
 
@@ -270,7 +281,7 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
     mean = sum(s.value for s in scored) / len(scored) if scored else 0.0
     strict = sum(1 for s in scored if s.passed) / len(scored) if scored else 0.0
     errors = sum(1 for r in responses if not r.ok)
-    truncated = sum(1 for r in responses if r.truncated_before_answer)
+    truncated = sum(r.truncated for r in responses)
 
     summary: Dict[str, Any] = {
         "eval": spec.name,
@@ -280,7 +291,8 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
         "cases": len(cases),
         "scored": len(scored),
         "errors": errors,
-        "truncated_before_answer": truncated,
+        "truncated_before_answer": sum(r.truncated_before_answer for r in responses),
+        "truncated_partial_answer": sum(r.truncated and not r.truncated_before_answer for r in responses),
         "mean_score": round(mean, 4),
         "strict_pass_rate": round(strict, 4),
         "wall_s": round(time.perf_counter() - started, 1),
@@ -290,8 +302,8 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
         summary["aborted"] = aborted
     if truncated:
         summary["warning"] = (
-            f"{truncated}/{len(cases)} responses hit max_tokens before emitting an "
-            f"answer (reasoning model). Excluded from the score — raise max_tokens."
+            f"{truncated}/{len(cases)} responses reached the generation limit. "
+            "Excluded from the score. Check the partial and missing answer counts."
         )
 
     summarizer = SUMMARIZERS.get(spec.name)
@@ -314,6 +326,12 @@ def run_eval(spec, client: EvalClient, base: Dict[str, Any], build_kwargs: Dict[
     return {"summary": summary, "rows": rows}
 
 
+def _token_scale(model: str, requested: Optional[float]) -> float:
+    if requested is not None:
+        return requested
+    return 4.0 if required_reasoning_effort(model) else 1.0
+
+
 def run_suite(
     model: str,
     eval_names: List[str],
@@ -330,10 +348,11 @@ def run_suite(
     allow_code_execution: bool = False,
     timeout: int = 600,
     verbose: bool = False,
-    token_scale: float = 1.0,
+    token_scale: Optional[float] = None,
     enable_thinking: bool = False,
     run_kwargs: Optional[Dict[str, Any]] = None,
     agent_tasks: Tuple[str, ...] = (),
+    reasoning_effort: Optional[str] = None,
 ) -> Path:
     """Run the named evals and write CSV + JSON. Returns the CSV path.
 
@@ -343,6 +362,7 @@ def run_suite(
     specs = resolve(eval_names)
     if allow_code_execution:
         os.environ["HUMANEVAL_ALLOW_EXEC"] = "1"
+    token_scale = _token_scale(model, token_scale)
 
     client = EvalClient(
         api_base=api_base,
@@ -350,6 +370,7 @@ def run_suite(
         api_key=api_key,
         timeout=timeout,
         enable_thinking=enable_thinking,
+        reasoning_effort=reasoning_effort,
     )
     problem = client.probe(wait_s=300)
     if problem:
@@ -357,6 +378,8 @@ def run_suite(
         return output_dir / "quality_unavailable.csv"
     run_id = str(uuid.uuid4())[:8]
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if any(spec.suite == "advanced_tools" for spec in specs):
+        stamp = f"{stamp}_{run_id}"
     base = {
         "timestamp": datetime.now().isoformat(),
         "run_id": run_id,
@@ -399,7 +422,9 @@ def run_suite(
                 "backend": backend,
                 "quant": quant,
                 "endpoint": api_base,
-                "thinking": "enabled" if enable_thinking else "disabled",
+                "thinking": "enabled" if client.enable_thinking else "disabled",
+                **({"reasoning_effort": client.reasoning_effort} if client.reasoning_effort is not None else {}),
+                "token_scale": token_scale,
                 "generated_at": datetime.now().isoformat(),
                 "evals": summaries,
             },
@@ -420,7 +445,8 @@ def main() -> None:
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1", help="OpenAI-compatible base URL")
     parser.add_argument("--api-key", default="", help="Bearer token, if the server needs one")
     parser.add_argument("--evals", nargs="+", default=DEFAULT_EVALS,
-                        help=f"Eval names, or tier1/tier2/all. Known: {', '.join(sorted(EVALS))}")
+                        help=f"Eval names, or tier1/tier1_all/tier2/advanced_tools/all. "
+                             f"Known: {', '.join(sorted(EVALS))}")
     parser.add_argument("--agent-tasks", nargs="+", default=[],
                         help="Agentic task IDs or local_short (three local investigation tasks)")
     parser.add_argument("--backend", default="unknown", help="Backend label for the CSV")
@@ -438,14 +464,14 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=600, help="Per-request timeout (s)")
     parser.add_argument("--wait-ready", type=int, default=300,
                         help="Seconds to wait for the server to finish loading before giving up")
-    parser.add_argument("--token-scale", type=float, default=1.0,
-                        help="Multiply every eval's max_tokens. Reasoning models need "
-                             "3-4x: they spend the budget thinking before answering.")
+    parser.add_argument("--token-scale", type=float,
+                        help="Multiply each eval's max_tokens (default 4 for Qwen4, 1 elsewhere).")
     parser.add_argument("--enable-thinking", action="store_true",
-                        help="Enable model reasoning during evals (disabled by default so "
-                             "answer-sized budgets remain scoreable)")
+                        help="Enable reasoning for other models. Qwen4 always uses xhigh.")
+    parser.add_argument("--reasoning-effort",
+                        help="Set an explicit effort such as xhigh or off. Qwen4 always uses xhigh.")
     parser.add_argument("--transcript-dir", type=Path,
-                        help="Where agent trajectories are written "
+                        help="Where agent trajectories and advanced tool traces are written "
                              "(default: <output-dir>/transcripts)")
     parser.add_argument("--verbose", action="store_true", help="Print every case")
     parser.add_argument("--dry-run", action="store_true", help="Show the plan, contact nothing")
@@ -469,6 +495,7 @@ def main() -> None:
         api_key=args.api_key,
         timeout=args.timeout,
         enable_thinking=args.enable_thinking,
+        reasoning_effort=args.reasoning_effort,
     )
     if not args.dry_run:
         problem = client.probe(wait_s=args.wait_ready)
@@ -482,6 +509,9 @@ def main() -> None:
     print(f"Quality evals · model={_model_slug(args.model)}")
     print(f"  endpoint : {args.url}")
     print(f"  evals    : {', '.join(spec.name for spec in specs)}")
+    args.token_scale = _token_scale(args.model, args.token_scale)
+    if client.reasoning_effort is not None:
+        print(f"  effort   : {client.reasoning_effort} (token scale {args.token_scale:g}x)")
 
     if args.dry_run:
         base = {"timestamp": "", "run_id": "dry", "model_name": args.model,
@@ -520,6 +550,7 @@ def main() -> None:
         verbose=args.verbose,
         token_scale=args.token_scale,
         enable_thinking=args.enable_thinking,
+        reasoning_effort=args.reasoning_effort,
         agent_tasks=tuple(args.agent_tasks),
     )
     print(f"\nCSV  → {csv_path}")

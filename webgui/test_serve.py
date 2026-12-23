@@ -125,6 +125,7 @@ def _capture_launch(monkeypatch):
     """Stub out resolve / kill / Popen; return a list that records the launch cmd."""
     captured = []
     monkeypatch.setattr(serve.model_registry, "resolve", lambda *a, **k: {"exists": True})
+    monkeypatch.setattr(serve, "_validate_launch", lambda cmd, env: None)
     monkeypatch.setattr(serve, "_kill_port", lambda port: None)
     monkeypatch.setattr(serve.subprocess, "Popen",
                         lambda cmd, **kw: captured.append(cmd) or _FakeChild())
@@ -163,6 +164,7 @@ def test_serve_model_resolves_through_configured_registry(monkeypatch):
         lambda selector, backend, registry: seen.append((selector, backend, registry))
         or {"exists": True, "path": "/models/fixture"},
     )
+    monkeypatch.setattr(serve, "_validate_launch", lambda cmd, env: None)
     monkeypatch.setattr(serve, "_kill_port", lambda _port: None)
     monkeypatch.setattr(serve.subprocess, "Popen", lambda _cmd, **_kw: _FakeChild())
 
@@ -209,6 +211,17 @@ def test_inject_does_not_override_explicit_client_model(monkeypatch):
     assert _json.loads(out)["model"] == "chosen"
 
 
+def test_inject_locks_qwen4_and_preserves_other_template_fields(monkeypatch):
+    monkeypatch.setattr(serve, "_current_model", lambda _: "/models/Qwen4-35B-A3B-Q4_K_M.gguf")
+    payload = {"messages": [], "reasoning_effort": "low",
+               "chat_template_kwargs": {"enable_thinking": False, "preserve_thinking": True}}
+    sent = _json.loads(_inject(_json.dumps(payload).encode(), 8080))
+    assert sent["reasoning_effort"] == "xhigh" and sent["enable_thinking"]
+    assert sent["chat_template_kwargs"] == {
+        "enable_thinking": True, "reasoning_effort": "xhigh", "preserve_thinking": True,
+    }
+
+
 def test_inject_uses_the_running_servers_own_path_when_this_gui_did_not_launch_it(monkeypatch):
     # A server started in a prior process (or from the CLI) has no _PORT_MODEL
     # record, but its `--model` argument is exactly what it serves under — so
@@ -238,6 +251,7 @@ def test_inject_passes_through_non_json(monkeypatch):
 def test_serve_model_records_launched_path(monkeypatch):
     monkeypatch.setattr(serve.model_registry, "resolve",
                         lambda *a, **k: {"exists": True, "path": "/models/qwen27"})
+    monkeypatch.setattr(serve, "_validate_launch", lambda cmd, env: None)
     monkeypatch.setattr(serve, "_kill_port", lambda port: None)
     monkeypatch.setattr(serve.subprocess, "Popen", lambda cmd, **kw: _FakeChild())
     monkeypatch.setattr(serve, "_PORT_MODEL", {})

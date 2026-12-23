@@ -15,7 +15,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import subprocess
@@ -36,7 +35,7 @@ FIELDS = [
     "ctx_cap", "ctx_used", "prompt_tokens", "gen_tokens",
     "prompt_tps", "gen_tps", "ttft_s", "peak_mem_pct", "status",
     "quant", "concurrency", "mtp", "draft_tokens", "draft_accepted_tokens",
-    "draft_accept_rate", "token_count_method", "generated_text",
+    "draft_accept_rate", "token_count_method", "generated_text", "reasoning_effort",
 ]
 
 DEFAULT_COOLDOWN = 30
@@ -47,6 +46,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from prompts import PASSES, build_prompt_for_pass, context_budget_for_pass
 import memutil
+from model_policy import required_reasoning_fields
+from benchmark_csv import append_measurement
 
 
 class MemSampler:
@@ -70,11 +71,7 @@ class MemSampler:
 
 
 def _csv_append(row: dict, path: Path) -> None:
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        if new: w.writeheader()
-        w.writerow(row)
+    append_measurement(path, FIELDS, row)
 
 
 def _start_server(model: str, port: int, draft_model: str | None = None,
@@ -190,7 +187,8 @@ def run_benchmark(model_repo: str, passes: list[dict], output_dir: Path,
                        "messages": [{"role": "user", "content": prompt_text}],
                        "max_tokens": p["gen_tokens"], "temperature": temperature,
                        "top_p": top_p, "top_k": top_k, "stream": True,
-                       "stream_options": {"include_usage": True}}
+                       "stream_options": {"include_usage": True},
+                       **required_reasoning_fields(full_model_id)}
             request_timeout = max(600, min(3600, int(ctx_used / 100) + int(p["gen_tokens"] / 2)))
 
             sampler = MemSampler([server_proc.pid] if server_proc else []); sampler.start()
@@ -265,7 +263,8 @@ def run_benchmark(model_repo: str, passes: list[dict], output_dir: Path,
                 "prompt_tps": 0.0, "gen_tps": round(tps, 2), "ttft_s": round(ttft, 3),
                 "peak_mem_pct": peak, "status": status, "quant": quant, "concurrency": 1,
                 "mtp": "on" if draft_model else "off", "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": token_count_method,
-                "generated_text": "".join(content_parts) + "".join(reasoning_parts)}, out_csv)
+                "generated_text": "".join(content_parts) + "".join(reasoning_parts),
+                "reasoning_effort": payload.get("reasoning_effort")}, out_csv)
 
             ok = status == "ok"
             print(f"  {'OK' if ok else 'FAIL'} {p['id']}: ttft {ttft:.2f}s · gen {tps:.1f} t/s · mem {peak:.0f}%")

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Blind review · Local work benchmark</title>
+<style>
+:root {color-scheme:light dark; --paper:#f5f4f0; --tile:#fff; --ink:#1d2d2b; --accent:#176d54; --line:#d8ded9}
+@media(prefers-color-scheme:dark){:root{--paper:#101918; --tile:#182321; --ink:#e4eee9; --accent:#78dab5; --line:#34433d}}
+* {box-sizing:border-box} body {margin:0 auto;max-width:1340px;padding:22px 3% 110px;font:16px/1.5 system-ui;color:var(--ink);background:var(--paper)}
+header,footer,nav {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1 {font:600 24px/1.2 system-ui;margin:0} small,summary {color:var(--accent);font-weight:600}
+progress {width:100%;height:6px;accent-color:var(--accent)}
+details,article {border:1px solid var(--line);background:var(--tile);border-radius:14px;padding:18px 22px}
+details {margin:20px 0} summary {cursor:pointer} main {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+h2 {margin:0 0 14px;font-size:17px} pre {font:15px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:0}
+button {font:600 14px system-ui;cursor:pointer;color:inherit;border-radius:9px;border:1px solid var(--line);background:var(--tile);padding:10px 16px}
+button:enabled:hover,button:focus-visible {border-color:var(--accent)} button:disabled {opacity:.45;cursor:auto}
+button[aria-pressed=true] {background:var(--accent);color:var(--paper)}
+footer {position:fixed;left:0;right:0;bottom:0;border-top:1px solid var(--line);background:var(--paper);padding:14px 4%;justify-content:center}
+#status {font-size:14px} @media(max-width:720px){main{grid-template-columns:1fr}body{padding-bottom:165px}button{padding:10px}}
+</style>
+<header><h1>Blind review</h1><nav><span id="status" aria-live="polite"></span><button id="save">Export votes</button></nav></header>
+<progress id="bar" value="0"></progress>
+<p>Which response would you use? Consider correctness, clarity and usefulness. Each pair appears again in reverse order to check for side bias. Votes stay on this device. Export them before closing.</p>
+<details open><summary id="label"></summary><pre id="prompt"></pre></details>
+<main><article><h2>Response A</h2><pre id="left"></pre></article><article><h2>Response B</h2><pre id="right"></pre></article></main>
+<footer><button id="prev">← Back</button><button data-vote="A">A is better</button><button data-vote="tie">Tie</button><button data-vote="B">B is better</button><button data-vote="neither">Neither works</button><button id="next">Next →</button></footer>
+<script>
+const {bundle,cards}=__WORK_DATA__;
+const at=id=>document.getElementById(id), buttons=[...document.querySelectorAll('[data-vote]')];
+let i=0, votes=Array(cards.length).fill(null);
+function render(){
+  const card=cards[i], done=votes.filter(Boolean).length;
+  at('bar').max=cards.length; at('bar').value=done;
+  at('status').textContent=done+' of '+cards.length+' rated';
+  at('label').textContent='Prompt '+(i+1)+' / '+cards.length;
+  for(const [id,key] of [['prompt','prompt'],['left','A'],['right','B']])at(id).textContent=card[key];
+  at('prev').disabled=i===0; at('next').disabled=i===cards.length-1;
+  for(const button of buttons)button.setAttribute('aria-pressed',votes[i]===button.dataset.vote);
+}
+function go(delta){i+=delta; render(); window.scrollTo(0,0)}
+at('prev').onclick=()=>go(-1);at('next').onclick=()=>go(1);
+for(const button of buttons)button.onclick=()=>{
+  votes[i]=button.dataset.vote;render();
+  if(i+1<cards.length)go(1);
+  else if(votes.includes(null))go(votes.indexOf(null)-i);
+  else at('save').focus();
+};
+at('save').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify({bundle,votes})],{type:'application/json'}));
+ const link=document.createElement('a');link.href=url;link.download='votes-'+bundle+'.json';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+render();
+</script>
+</html>

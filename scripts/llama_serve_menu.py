@@ -24,7 +24,6 @@ from pathlib import Path
 
 import local_config
 import model_registry
-import serving_lifecycle
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,25 +122,8 @@ def _choose(items: list[dict], title: str, label_fn) -> dict:
         sys.stdout.flush()
 
 
-def _free_port(port: str, dry_run: bool) -> None:
-    """Stop whatever holds `port`, and wait until it has actually let go.
-
-    Delegates to serving_lifecycle.stop, which waits for the port to free and
-    escalates to SIGKILL. Signalling and exec'ing straight away let the new
-    server race an MLX process still releasing Metal buffers for the port.
-    """
-    if dry_run:
-        pids = serving_lifecycle.port_pids(int(port))
-        if pids:
-            print(f"DRY RUN: would stop port {port} pids: {', '.join(map(str, pids))}")
-        return
-    ok, message = serving_lifecycle.stop(int(port))
-    if not ok:
-        raise SystemExit(message)
-
-
 def _launch(selector: str, backend: str, port: str | None, host: str | None,
-            dry_run: bool, kill_port: bool, config: dict, ctx: int | None = None) -> None:
+            dry_run: bool, kill_port: bool, ctx: int | None = None) -> None:
     cmd = [str(SERVE_SCRIPT), selector, "--backend", backend]
     if port:
         cmd.append(port)
@@ -153,11 +135,8 @@ def _launch(selector: str, backend: str, port: str | None, host: str | None,
     if ctx is not None:
         cmd += ["--ctx", str(ctx)]
 
-    endpoint_name = "mlx" if backend in ("mlx", "mlx-kv", "mlx-vlm") else "llamacpp"
-    configured_host, configured_port = local_config.endpoint_host_port(config, endpoint_name)
-    effective_port = port or str(configured_port)
-    if kill_port:
-        _free_port(effective_port, dry_run)
+    if kill_port and not dry_run:
+        cmd.append("--replace-managed")
 
     if dry_run:
         print("DRY RUN launcher:", " ".join(cmd))
@@ -196,8 +175,9 @@ def main() -> None:
     parser.add_argument("--list", action="store_true", help="List serving families")
     parser.add_argument("--config", type=Path, default=local_config.default_config_path())
     args = parser.parse_args()
-    config = local_config.load_config(args.config)
-    os.environ["LOCAL_AI_CONFIG"] = str(args.config)
+    config_path = args.config.expanduser().resolve()
+    config = local_config.load_config(config_path)
+    os.environ["LOCAL_AI_CONFIG"] = str(config_path)
 
     if args.list:
         _print_list(config)
@@ -253,7 +233,7 @@ def main() -> None:
 
     if not args.selector:
         selector = _choose_variant(selector, backend, config)
-    _launch(selector, backend, args.port, args.host, args.dry_run, not args.no_kill, config, args.ctx)
+    _launch(selector, backend, args.port, args.host, args.dry_run, not args.no_kill, args.ctx)
 
 
 if __name__ == "__main__":

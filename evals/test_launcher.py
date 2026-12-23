@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import struct
 import subprocess
 import sys
 import time
@@ -32,6 +34,43 @@ def test_menu_excludes_omlx_from_backends(monkeypatch):
     monkeypatch.setattr(menu.model_registry, "resolve", lambda selector, backend, registry: {"exists": True})
     backends = menu._supported_backends("fixture", {"models": {"registry": "/unused"}})
     assert "omlx" not in backends
+
+
+def test_omlx_catalog_launcher_uses_bundle_and_process_only_port(tmp_path):
+    binary = tmp_path / "oMLX Example.app" / "omlx-cli"
+    binary.parent.mkdir()
+    binary.touch(mode=0o700)
+    base = tmp_path / "omlx data"
+    base.mkdir()
+    settings = base / "settings.json"
+    settings.write_text('{"auth":{"api_key":"private-sample-key"}}')
+    config = tmp_path / "local.toml"
+    config.write_text(f'[serving.omlx]\nbinary = "{binary}"\nbase_path = "{base}"\n')
+    env = {**os.environ, "LOCAL_AI_CONFIG": str(config)}
+    argv = ["bash", str(ROOT / "scripts/serve_local.sh"), "--backend", "omlx"]
+    result = subprocess.run([*argv, "18334", "--dry-run"], env=env, check=True, capture_output=True, text=True)
+    command = shlex.split(result.stdout)
+    assert "OMLX_PORT=18334" in command and "OMLX_HOST=127.0.0.1" in command
+    assert command[-4:] == [str(binary), "serve", "--base-path", str(base)]
+    assert "--port" not in command and "private-sample-key" not in result.stdout
+    invalid = subprocess.run([*argv, "--host", "0.0.0.0", "--dry-run"], env=env, capture_output=True, text=True)
+    assert invalid.returncode and "requires 127.0.0.1" in invalid.stderr
+
+
+def test_launcher_reads_relative_config_from_callers_directory(tmp_path):
+    binary = tmp_path / "omlx-cli"
+    binary.touch(mode=0o700)
+    base = tmp_path / "settings"
+    base.mkdir()
+    (base / "settings.json").write_text("{}")
+    config = tmp_path / "custom config.toml"
+    config.write_text(f'[serving.omlx]\nbinary = "{binary}"\nbase_path = "{base}"\n')
+    result = subprocess.run(
+        [str(ROOT / "scripts/serve_local.sh"), "--backend", "omlx", "--dry-run"],
+        cwd=tmp_path, env={**os.environ, "LOCAL_AI_CONFIG": config.name},
+        capture_output=True, text=True, check=True,
+    )
+    assert shlex.split(result.stdout)[-4:] == [str(binary), "serve", "--base-path", str(base)]
 
 
 def test_llamacpp_dry_run_uses_load_mode_not_deprecated_flags(tmp_path):
@@ -69,6 +108,76 @@ def test_llamacpp_dry_run_uses_load_mode_not_deprecated_flags(tmp_path):
     assert "--load-mode mlock" in result.stdout
     assert "--mlock" not in result.stdout
     assert "--no-mmap" not in result.stdout
+
+
+def test_qwen4_uses_local_runtime_and_context_for_alias_and_exact_path(tmp_path, monkeypatch):
+    from model_policy import pinned_chat_template
+
+    model_root = tmp_path / "models"
+    model = model_root / "ggml-org" / "Qwen4-35B-A3B-GGUF" / "Qwen4-35B-A3B-Q4_K_M.gguf"
+    model.parent.mkdir(parents=True)
+    key = b"tokenizer.chat_template"
+    template = b"{{ reasoning_effort }} {{ messages[0].content }}"
+    metadata = (b"GGUF" + struct.pack("<IQQQ", 3, 0, 1, len(key)) + key
+                + struct.pack("<IQ", 8, len(template)) + template)
+    model.write_bytes(metadata.ljust(1024 * 1024, b"\0"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    registry = tmp_path / "models.local.json"
+    assert subprocess.run(
+        [sys.executable, "scripts/discover_models.py", "--roots", str(model_root),
+         "--write", str(registry)],
+        cwd=ROOT, capture_output=True,
+    ).returncode == 0
+    binary = tmp_path / "llama-server"
+    binary.write_text("#!/bin/sh\nexit 0\n")
+    binary.chmod(0o755)
+    config = tmp_path / "local.toml"
+    config.write_text(f'''
+[models]
+root = "{model_root}"
+registry = "{registry}"
+
+[serving.llamacpp.models.qwen4_35b_moe]
+binary = "{binary}"
+context_tokens = 24576
+''')
+    env = {**os.environ, "LOCAL_AI_CONFIG": str(config)}
+    resolved = subprocess.check_output(
+        [sys.executable, "scripts/model_registry.py", "--config", str(registry),
+         "resolve", "qwen4", "--backend", "llamacpp", "--format", "json"],
+        cwd=ROOT, env=env, text=True,
+    )
+    metadata = json.loads(resolved)
+    assert metadata["ctx_cap"] == 24576
+    assert metadata["benchmark_context_source"] == "local_serving_config"
+    assert metadata["reasoning_effort"] == "xhigh"
+    assert metadata["enable_thinking"] is True
+    for selector, extra, context in (
+        ("qwen4", [], "24576"),
+        (str(model), ["--ctx", "40960", "--thinking", "off", "--reasoning-effort", "low"], "40960"),
+    ):
+        result = subprocess.run(
+            ["bash", "scripts/serve_local.sh", selector, "--dry-run", *extra],
+            cwd=ROOT, env=env, text=True, capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr
+        command = shlex.split(result.stdout.split("DRY RUN: ", 1)[1])
+        assert command[0] == str(binary)
+        assert command[command.index("-c") + 1] == context
+        assert command[command.index("--alias") + 1] == model.name
+        assert command[command.index("--reasoning") + 1] == "on"
+        assert command[command.index("--reasoning-effort") + 1] == "xhigh"
+        assert "--reasoning-budget" not in command
+        assert command[command.index("--presence-penalty") + 1] == "0.0"
+        assert command[command.index("--temp") + 1] == "1.0"
+        assert command[command.index("--top-p") + 1] == "0.95"
+        assert "--chat-template" not in command
+        pinned = Path(command[command.index("--chat-template-file") + 1])
+        assert not pinned.exists()
+    assert pinned_chat_template(model, "xhigh") == pinned
+    data = pinned.read_bytes()
+    assert data.endswith(template)
+    assert b'set reasoning_effort = "xhigh"' in data and b"set enable_thinking = true" in data
 
 
 def test_qwen_dry_runs_set_stable_reasoning_defaults_and_api_alias(tmp_path):
@@ -130,6 +239,40 @@ def test_serve_script_does_not_shell_eval_user_model_selector():
     source = (ROOT / "scripts" / "serve_local.sh").read_text()
 
     assert 'eval echo "$MODEL_ARG"' not in source
+
+
+@pytest.mark.parametrize("thinking,enabled", [(None, False), ("off", False), ("on", True)])
+def test_gemma26_mlx_template_default_and_override(tmp_path, thinking, enabled):
+    """Gemma's boolean switch must work without inventing a Qwen effort."""
+    import shlex
+
+    model_root = tmp_path / "models"
+    model = model_root / "org" / "gemma-4-26B-A4B-it-qat-6bit"
+    model.mkdir(parents=True)
+    (model / "config.json").write_text('{"model_type":"gemma4"}')
+    (model / "tokenizer.json").write_text("{}")
+    header = b'{"tensor":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}'
+    prefix = len(header).to_bytes(8, "little") + header
+    (model / "model.safetensors").write_bytes(prefix + b"\0" * (1024 * 1024 - len(prefix)))
+    registry = tmp_path / "models.local.json"
+    registry.write_text(json.dumps({"_schema_version": 2, "model_families": [{
+        "id": "fixture", "family": "gemma4", "mlx": [{"repo": str(model), "quant": "4bit"}],
+        "gguf": [],
+    }]}))
+    config = tmp_path / "local.toml"
+    config.write_text(f'[models]\nroot = "{model_root}"\nregistry = "{registry}"\n')
+    flags = ["--thinking", thinking] if thinking else []
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/serve_local.sh"), str(model), "--backend", "mlx",
+         *flags, "--dry-run"],
+        cwd=ROOT, env={**os.environ, "LOCAL_AI_CONFIG": str(config)},
+        text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    command = shlex.split(result.stdout.split("DRY RUN: ", 1)[1])
+    assert "--chat-template-args" in command
+    kwargs = json.loads(command[command.index("--chat-template-args") + 1])
+    assert kwargs == {"enable_thinking": enabled}
 
 
 def test_menu_keeps_each_quantization_selectable(monkeypatch):
@@ -198,20 +341,23 @@ def test_picker_waits_for_the_port_to_free_before_launching(monkeypatch):
             if serving_lifecycle.port_pids(port):
                 break
             time.sleep(0.1)
+        # The picker delegates replacement after validation to the launcher.
+        forwarded = []
+        monkeypatch.setattr(menu.os, "execv", lambda _path, argv: forwarded.extend(argv))
+        menu._launch("fixture", "llamacpp", str(port), None, False, True)
+        assert "--replace-managed" in forwarded
+        # A real unrelated listener must survive both explicit and bulk stop.
+        assert not serving_lifecycle.stop(port)[0]
+        assert listener.poll() is None
+        # Model a verified managed server for this test's own slow process.
+        launch = serving_lifecycle.Launch("llamacpp", port, (sys.executable,), {})
+        owner = serving_lifecycle.Listener(serving_lifecycle.psutil.Process(listener.pid), launch)
+        monkeypatch.setattr(serving_lifecycle, "_listener",
+                            lambda pid, _port: owner if pid == listener.pid else None)
         held_at_exec = []
-
-        def fake_execv(_path, _argv):
-            held_at_exec.append(serving_lifecycle.port_pids(port))
-            raise SystemExit(0)
-
-        monkeypatch.setattr(menu.os, "execv", fake_execv)
-        config = {"endpoints": {
-            "llamacpp": {"base_url": f"http://127.0.0.1:{port}/v1"},
-            "mlx": {"base_url": f"http://127.0.0.1:{port}/v1"},
-        }}
-        with pytest.raises(SystemExit):
-            menu._launch("fixture", "llamacpp", str(port), None, False, True, config)
-
+        monkeypatch.setattr(serving_lifecycle.os, "execvpe",
+                            lambda *_args: held_at_exec.append(serving_lifecycle.port_pids(port)))
+        serving_lifecycle.launch_on_port(launch, lmstudio_port=1234, replace_current=True)
         assert held_at_exec == [()]
     finally:
         listener.kill()
@@ -219,7 +365,8 @@ def test_picker_waits_for_the_port_to_free_before_launching(monkeypatch):
 
 
 @pytest.mark.parametrize("selector,relative", [
-    ("qwen3_27b_dense", "bartowski/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q5_K_M.gguf"),
+    ("qwen27", "bartowski/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q5_K_M.gguf"),
+    ("qwen27", "bartowski/Qwen3.6-27B-GGUF/Qwen3.6-27B-Q5_K_M.gguf"),
 ])
 def test_qwen38_27b_uses_native_context_by_default(tmp_path, selector, relative):
     """Historical local recommendations are advisory, not serving caps."""
@@ -228,7 +375,11 @@ def test_qwen38_27b_uses_native_context_by_default(tmp_path, selector, relative)
     model_root = tmp_path / "models"
     gguf = model_root / relative
     gguf.parent.mkdir(parents=True)
-    gguf.write_bytes(b"GGUF" + b"x" * (1024 * 1024))
+    key = b"tokenizer.chat_template"
+    template = b"{{ reasoning_effort }}"
+    metadata = (b"GGUF" + struct.pack("<IQQQ", 3, 0, 1, len(key)) + key
+                + struct.pack("<IQ", 8, len(template)) + template)
+    gguf.write_bytes(metadata.ljust(1024 * 1024, b"\0"))
     registry = tmp_path / "models.local.json"
     registry.write_text(json.dumps(discover_models.discover(
         [model_root], ROOT / "configs" / "model_catalog.json", include_unmatched=True,
@@ -238,7 +389,7 @@ def test_qwen38_27b_uses_native_context_by_default(tmp_path, selector, relative)
 
     result = subprocess.run(
         ["bash", str(ROOT / "scripts" / "serve_local.sh"), selector,
-         "--backend", "llamacpp", "--dry-run"],
+         "--backend", "llamacpp", "--dry-run", "--thinking", "off", "--reasoning-effort", "medium"],
         env={**os.environ, "LOCAL_AI_CONFIG": str(config)},
         capture_output=True, text=True, timeout=120,
     )
@@ -246,6 +397,12 @@ def test_qwen38_27b_uses_native_context_by_default(tmp_path, selector, relative)
     assert result.returncode == 0, result.stdout + result.stderr
     command = next(line for line in result.stdout.splitlines() if line.startswith("DRY RUN:"))
     assert " -c 0 " in command
+    if "Qwen3.8" in relative:
+        assert "--reasoning on --reasoning-effort xhigh --chat-template-file" in command
+        assert "--reasoning-budget" not in command
+        assert "--repeat-last-n 2048" in command
+    else:
+        assert "--reasoning off --reasoning-effort medium --reasoning-budget 4096" in command
 
 
 def test_llamacpp_default_has_one_full_context_slot(tmp_path):

@@ -325,6 +325,5 @@ are equivalent for tasks this suite does not cover.
 - Nothing about quality above the best artifact tested; `Δ vs best` is relative
   to this run.
 - Reasoning arms stop at `medium`. The serving notes record a reproduced
-  hidden-reasoning loop at both `low` and `medium` on exact-word-count prompts,
-  and Pi already caps `xhigh` at `medium`. Running higher would re-run a known
-  failure, not add an experiment.
+  hidden-reasoning loop at both `low` and `medium` on exact-word-count prompts.
+  Running higher would re-run a known failure, not add an experiment.

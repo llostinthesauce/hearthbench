@@ -73,6 +73,21 @@ def test_splash_rewrite_uses_one_stable_wrapper():
     assert "/old/repo" not in updated
 
 
+def test_splash_sync_preserves_current_menu_categories_and_pi_entry():
+    source = '''_MENU_ENTRIES = [
+    ("llm serve", "llm serve --host 127.0.0.1", "serve"),
+    ('pi (oMLX)', 'PI_OFFLINE=1 pi --model omlx/qwen4-35b-oq6e --thinking high', 'ai'),
+]'''
+    updated = shortcuts.update_splash_text(source)
+    namespace = {}
+    exec(updated, namespace)
+    assert namespace["_MENU_ENTRIES"][0][2] == "serve"
+    label, command, category = namespace["_MENU_ENTRIES"][1]
+    assert (label, category) == ("pi (oMLX)", "ai")
+    assert command.endswith("PI_OFFLINE=1 pi") and "--model" not in command
+    assert shortcuts.update_splash_text(updated) == updated
+
+
 def test_cli_shortcut_exposes_every_verb_not_just_serve(tmp_path):
     """`llm status`, `llm stop`, `llm doctor` need a full-CLI entry point.
 
@@ -113,6 +128,14 @@ def test_sync_manages_the_cli_alongside_the_serve_wrapper(tmp_path, monkeypatch)
     # Idempotent: a second sync has nothing to do.
     assert shortcuts.sync(wrapper=wrapper, splash=splash, cli=cli,
                           cli_alias=alias, apply=False) == []
+
+
+def test_sync_works_without_a_terminal_start_menu(tmp_path):
+    paths = dict(wrapper=tmp_path / "llama-serve", splash=tmp_path / "absent.py",
+                 cli=tmp_path / "llm", cli_alias=tmp_path / "local-ai")
+    shortcuts.sync(**paths, apply=True)
+    assert paths["cli"].is_file() and not paths["splash"].exists()
+    assert shortcuts.sync(**paths, apply=False) == []
 
 
 def test_installed_cli_runs_every_documented_verb():

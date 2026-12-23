@@ -4,13 +4,13 @@
   "profiles": {
     "local_practical": {
       "id": "local_practical",
-      "description": "Reduced single-user comparison for a primary workstation; not a full stress test or leaderboard score.",
+      "description": "Single-user streaming throughput with time for a natural stop. Use llm bench work for task quality.",
       "reduced": true,
       "leaderboard_comparable": false,
       "workloads": [
-        {"id": "short", "input_tokens": 1000, "min_output_tokens": 512, "max_output_tokens": 768},
-        {"id": "medium", "input_tokens": 8000, "min_output_tokens": 512, "max_output_tokens": 768},
-        {"id": "long", "input_tokens": 32000, "min_output_tokens": 512, "max_output_tokens": 768}
+        {"id": "short", "input_tokens": 1000, "min_output_tokens": 512, "max_output_tokens": 4096, "xhigh_max_output_tokens": 65536},
+        {"id": "medium", "input_tokens": 8000, "min_output_tokens": 512, "max_output_tokens": 4096, "xhigh_max_output_tokens": 65536},
+        {"id": "long", "input_tokens": 32000, "min_output_tokens": 512, "max_output_tokens": 4096, "xhigh_max_output_tokens": 65536}
       ],
       "modes": [{"id": "sequential", "concurrency": 1}],
       "cache_states": ["cold", "warm"],
@@ -31,9 +31,9 @@
       "reduced": false,
       "leaderboard_comparable": false,
       "workloads": [
-        {"id": "short", "input_tokens": 1000, "min_output_tokens": 1000},
-        {"id": "medium", "input_tokens": 10000, "min_output_tokens": 1500},
-        {"id": "long", "input_tokens": 100000, "min_output_tokens": 2000}
+        {"id": "short", "input_tokens": 1000, "min_output_tokens": 1000, "xhigh_max_output_tokens": 65536},
+        {"id": "medium", "input_tokens": 10000, "min_output_tokens": 1500, "xhigh_max_output_tokens": 65536},
+        {"id": "long", "input_tokens": 100000, "min_output_tokens": 2000, "xhigh_max_output_tokens": 65536}
       ],
       "modes": [
         {"id": "sequential", "concurrency": 1},
@@ -66,9 +66,9 @@
       "reduced": true,
       "leaderboard_comparable": false,
       "workloads": [
-        {"id": "short_smoke", "input_tokens": 256, "min_output_tokens": 64},
-        {"id": "medium_smoke", "input_tokens": 2048, "min_output_tokens": 128},
-        {"id": "long_smoke", "input_tokens": 8192, "min_output_tokens": 256}
+        {"id": "short_smoke", "input_tokens": 256, "min_output_tokens": 64, "xhigh_max_output_tokens": 65536},
+        {"id": "medium_smoke", "input_tokens": 2048, "min_output_tokens": 128, "xhigh_max_output_tokens": 65536},
+        {"id": "long_smoke", "input_tokens": 8192, "min_output_tokens": 256, "xhigh_max_output_tokens": 65536}
       ],
       "modes": [{"id": "sequential", "concurrency": 1}],
       "cache_states": ["warm"],

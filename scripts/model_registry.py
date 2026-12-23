@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import local_config
 from model_policy import resolve_policy
 from model_files import is_complete_model
 
@@ -25,6 +26,7 @@ DEFAULT_CONFIG = ROOT / "configs" / "models.local.json"
 DEFAULT_CATALOG = ROOT / "configs" / "model_catalog.json"
 
 LEGACY_ALIASES = {
+    "qwen4": "qwen4_35b_moe",
     "qwen35": "qwen3_35b_moe",
     "qwen-moe-35b": "qwen3_35b_moe",
     "qwen35-mtp": "qwen3_35b_moe_mtp",
@@ -58,8 +60,6 @@ LEGACY_ALIASES = {
     "muse-glimmer": "muse_glimmer_30b_dense",
     "museglimmer": "muse_glimmer_30b_dense",
     "glimmer-30b": "muse_glimmer_30b_dense",
-    "hemmingway": "hemmingway_1_27b",
-    "hemmingway-1": "hemmingway_1_27b",
 }
 
 
@@ -108,14 +108,14 @@ def _expand(path_or_repo: str) -> str:
 
 def _family_aliases(family: dict[str, Any]) -> set[str]:
     family_id = family.get("id", "")
-    aliases = {family_id}
+    aliases = {family_id, *family.get("aliases", [])}
     for alias, target in LEGACY_ALIASES.items():
         if target == family_id:
             aliases.add(alias)
     return aliases
 
 
-def iter_models(config: Path) -> list[dict[str, Any]]:
+def iter_models(config: Path, *, machine_config: dict | None = None) -> list[dict[str, Any]]:
     data = _load_config(config)
     rows: list[dict[str, Any]] = []
     for family in data.get("model_families", []):
@@ -188,13 +188,23 @@ def iter_models(config: Path) -> list[dict[str, Any]]:
                 # committed catalog, which is what actually persists.
                 "mlx_server": entry.get("mlx_server") or family.get("mlx_server", ""),
             })
+    machine = machine_config if machine_config is not None else local_config.load_config()
     for row in rows:
         policy = resolve_policy(row["path"], row["backend"])
         row.update(policy["sampling"])
-        # Legacy benchmark field remains a positive workload budget. Serving
-        # ignores it and uses native allocation; zero would break max passes.
-        row["ctx_cap"] = policy["declared_context"] or 32768
-        row["benchmark_context_source"] = "installed_metadata" if policy["declared_context"] else "fallback_workload_budget"
+        # Use the configured server window as the workload budget when set.
+        # Preserve the distinction from the context declared by the weights.
+        local_context = 0
+        if row["backend"] == "llamacpp":
+            settings = local_config.llamacpp_model_settings(machine, policy["family_id"])
+            local_context = settings.get("context_tokens", 0)
+        row["ctx_cap"] = local_context or policy["declared_context"] or 32768
+        if local_context:
+            row["benchmark_context_source"] = "local_serving_config"
+        elif policy["declared_context"]:
+            row["benchmark_context_source"] = "installed_metadata"
+        else:
+            row["benchmark_context_source"] = "fallback_workload_budget"
         row.update({"policy": policy, "declared_context": policy["declared_context"],
                     "context_policy": policy["context_policy"], "model_type": policy["model_type"],
                     "mlx_server": row.get("mlx_server") or policy["mlx_server"]})

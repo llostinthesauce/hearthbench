@@ -14,6 +14,8 @@ def test_machine_local_artifacts_are_never_trackable():
     assert smoke_test.private_artifact_violation(Path("configs/local.toml"))
     assert smoke_test.private_artifact_violation(Path("configs/models.local.json"))
     assert smoke_test.private_artifact_violation(Path(".env"))
+    assert smoke_test.private_artifact_violation(Path("configs/model_catalog.local.json"))
+    assert smoke_test.private_artifact_violation(Path(".private/notes.md"))
     assert not smoke_test.private_artifact_violation(Path("configs/local.example.toml"))
 
 

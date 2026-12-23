@@ -1,4 +1,5 @@
 """Exercise streaming, concurrency, cache labeling, and persisted summaries."""
+import csv
 import json
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,7 +43,7 @@ def server():
                 content = "thinking" if counts["echo"] else "café " * 20
                 for delta in ({"reasoning_content": "thinking"}, {"content": content}):
                     time.sleep(0.02)
-                    chunk = {"choices": [{"delta": delta}]}
+                    chunk = {"choices": [{"delta": delta, "finish_reason": counts.get("finish")}]}
                     self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
                     self.wfile.flush()
                 self.wfile.write(b'data: {"usage": {"completion_tokens": 100, "prompt_tokens": 1100}}\n\n')
@@ -64,6 +65,27 @@ def server():
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=2)
+
+
+def test_qwen4_speed_runners_send_and_record_the_same_effort(server, tmp_path):
+    import bench_llamacpp_api
+    import bench_mlx_api
+
+    url, counts = server
+    passes = [{"id": "probe", "prompt": "Test", "ctx": 2048, "gen_tokens": 100}]
+    paths = [
+        bench_llamacpp_api.run_benchmark("/models/Qwen4-35B-A3B-Q4_K_M.gguf", passes, tmp_path,
+                                         api_base=url, mem_guard=101),
+        bench_mlx_api.run_benchmark("qwen4-35b-oq6e", passes, tmp_path,
+                                    existing_api_base=url, mem_guard=101),
+    ]
+    assert len(counts["payloads"]) == 2
+    for path, body in zip(paths, counts["payloads"], strict=True):
+        with path.open(newline="") as handle:
+            [row] = list(csv.DictReader(handle))
+        assert row["status"] == "ok"
+        assert row["reasoning_effort"] == body["reasoning_effort"] == "xhigh"
+        assert body["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "xhigh"}
 
 
 def test_streaming_separates_reasoning_from_answer_and_preserves_unicode(server):
@@ -106,6 +128,15 @@ def test_reasoning_replayed_as_content_is_not_counted_twice_or_as_an_answer(serv
     assert result["time_to_first_answer_s"] is None
 
 
+def test_partial_answer_is_truncated_even_if_long_enough(server):
+    url, counts = server
+    counts["finish"] = "length"
+    row = runner.measure_request(url, "fixture", "prompt", 100, FixtureEncoding(),
+                                 headers={}, temperature=0, timeout=10)
+    assert row["output_tokens"] > 50
+    assert row["status"] == "truncated"
+
+
 def test_full_profile_requires_owned_server_for_cold_batches(tmp_path):
     profile = profiles.get_profile(profiles.load_profiles(), "aa_local_full")
     with pytest.raises(ValueError, match="Cold measurements require"):
@@ -114,20 +145,34 @@ def test_full_profile_requires_owned_server_for_cold_batches(tmp_path):
     assert not (tmp_path / "results").exists()
 
 
-def test_explicit_output_cap_is_sent_and_recorded(server, tmp_path):
+@pytest.mark.parametrize(("model", "thinking"), [("fixture", "disabled_requested"), ("qwen4-35b-oq6e", "xhigh")])
+def test_profile_records_active_thinking_and_output_cap(server, tmp_path, model, thinking):
     url, counts = server
     profile = profiles.get_profile(profiles.load_profiles(), "aa_local_smoke")
     profile["workloads"] = [{"id": "fixture", "input_tokens": 1024,
-                             "min_output_tokens": 12, "max_output_tokens": 150}]
+                             "min_output_tokens": 12, "max_output_tokens": 150,
+                             "xhigh_max_output_tokens": 600}]
     profile["aggregation"]["min_samples"] = 1
     output = tmp_path / "capped"
-    result = runner.run_profile(profile, url=url, model="fixture", encoding=FixtureEncoding(),
-                                output_dir=output, timeout=10)
+    result = runner.run_profile(profile, url=url, model=model, encoding=FixtureEncoding(),
+                                output_dir=output, timeout=10, no_thinking=True)
     assert result["profile_conformant"], result["validation_errors"]
-    assert [p["max_tokens"] for p in counts["payloads"]] == [1, 150]
+    cap = 600 if thinking == "xhigh" else 150
+    assert [p["max_tokens"] for p in counts["payloads"]] == [1, cap]
     row = profiles.load_result_records(output / "requests.jsonl")[0]
-    assert row["max_output_tokens"] == 150
-    assert json.loads((output / "manifest.json").read_text())["max_output_tokens_by_workload"] == {"fixture": 150}
+    assert row["max_output_tokens"] == cap
+    assert row["thinking"] == thinking
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["max_output_tokens_by_workload"] == {"fixture": cap}
+    assert manifest["thinking"] == thinking
+    for payload in counts["payloads"]:
+        if thinking == "xhigh":
+            assert payload["reasoning_effort"] == "xhigh"
+            assert payload["enable_thinking"] is True
+            assert payload["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "xhigh"}
+        else:
+            assert "reasoning_effort" not in payload
+            assert payload["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 def test_owned_server_refuses_to_replace_an_existing_service(server, tmp_path):

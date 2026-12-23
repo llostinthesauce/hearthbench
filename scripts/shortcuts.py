@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -56,23 +57,33 @@ def cli_content(repo_root: Path = ROOT) -> str:
     )
 
 
+def _rewrite_splash_command(source: str, label: str, command: str) -> tuple[str, int]:
+    def replace(match: re.Match[str]) -> str:
+        name, old, *metadata = ast.literal_eval(match[2])
+        if old == command:
+            return match[0]
+        fields = ", ".join(json.dumps(value) for value in (name, command, *metadata))
+        return f"{match[1]}({fields}),"
+
+    quoted_label = "|".join(re.escape(quoted) for quoted in (json.dumps(label), repr(label)))
+    return re.subn(rf'(?m)^([ \t]*)(\((?:{quoted_label}),[^\n]*\)),[ \t]*$', replace, source)
+
+
 def update_splash_text(source: str) -> str:
-    replacement = (
-        '    ("llama-serve", \'echo "starting local model server..."; '
-        '~/.local/bin/llama-serve --host 127.0.0.1\'),'
-    )
-    updated, count = re.subn(
-        r'(?m)^\s*\("llama-serve",.*\),\s*$', replacement, source
-    )
+    command = 'echo "starting local model server..."; ~/.local/bin/llama-serve --host 127.0.0.1'
+    updated, count = _rewrite_splash_command(source, "llama-serve", command)
+    if count == 0:
+        updated, count = _rewrite_splash_command(source, "llm serve", "llm serve --host 127.0.0.1")
     if count != 1:
-        raise ValueError(f"expected one llama-serve splash option, found {count}")
+        raise ValueError(f"expected one local serving splash option, found {count}")
     benchmark_command = f"cd {shlex.quote(str(ROOT))} && .venv/bin/python bench_tui.py"
-    updated, count = re.subn(
-        r'(?m)^\s*\("benchmarks",.*\),\s*$',
-        lambda _: f'    ("benchmarks", {json.dumps(benchmark_command)}),\n', updated
-    )
+    updated, count = _rewrite_splash_command(updated, "benchmarks", benchmark_command)
     if count > 1:
         raise ValueError(f"expected at most one benchmarks splash option, found {count}")
+    pi_command = 'echo "starting Pi with your configured default..."; PI_OFFLINE=1 pi'
+    updated, count = _rewrite_splash_command(updated, "pi (oMLX)", pi_command)
+    if count > 1:
+        raise ValueError(f"expected at most one Pi oMLX splash option, found {count}")
     return updated
 
 
@@ -89,6 +100,8 @@ def _write_with_backup(path: Path, content: str, *, executable: bool = False) ->
             handle.write(content)
         if executable:
             os.chmod(temporary, 0o755)
+        elif path.exists():
+            os.chmod(temporary, path.stat().st_mode & 0o777)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
@@ -105,8 +118,9 @@ def sync(*, wrapper: Path = DEFAULT_WRAPPER, splash: Path = DEFAULT_SPLASH,
          apply: bool = False) -> list[str]:
     desired_wrapper = wrapper_content(cli=cli)
     desired_cli = cli_content()
-    source_splash = splash.read_text()
-    desired_splash = update_splash_text(source_splash)
+    # The start menu is optional: without one, only the commands are installed.
+    source_splash = splash.read_text() if splash.is_file() else ""
+    desired_splash = update_splash_text(source_splash) if source_splash else ""
 
     executables = [("wrapper", wrapper, desired_wrapper),
                    ("cli", cli, desired_cli),

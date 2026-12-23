@@ -32,6 +32,7 @@ import tiktoken
 
 import benchmark_profiles as profiles
 import local_config
+import model_policy
 import runtime_versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,13 +99,16 @@ def measure_request(url: str, model: str, prompt: str, max_tokens: int, encoding
     status = "ok"
     last_token_at = None
     last_reasoning_at = None
+    reasoning_fields = model_policy.required_reasoning_fields(model)
+    if no_thinking and not reasoning_fields:
+        reasoning_fields = {"chat_template_kwargs": {"enable_thinking": False}}
     try:
         with local_request(
             "POST", f"{url.rstrip('/')}/chat/completions", headers=headers,
             json={"model": model, "messages": [{"role": "user", "content": prompt}],
                   "max_tokens": max_tokens, "temperature": temperature, "top_p": 1,
                   "stream": True, "stream_options": {"include_usage": True},
-                  **({"chat_template_kwargs": {"enable_thinking": False}} if no_thinking else {})},
+                  **reasoning_fields},
             stream=True, timeout=(10, timeout), allow_redirects=False,
         ) as response:
             response.encoding = "utf-8"
@@ -155,6 +159,8 @@ def measure_request(url: str, model: str, prompt: str, max_tokens: int, encoding
         last_token_at = last_reasoning_at
         if status == "ok":
             status = "reasoning_echo_no_answer"
+    if status == "ok" and finish_reason in ("length", "max_tokens") and max_tokens > 1:
+        status = "truncated"
     answer_tokens = len(encoding.encode(answer_text))
     reasoning_tokens = len(encoding.encode(reasoning_text))
     visible_tokens = answer_tokens + reasoning_tokens
@@ -263,7 +269,8 @@ def owned_server(command: list[str] | None, url: str, headers: dict, log_path: P
                     with local_request(
                         "POST", f"{url.rstrip('/')}/chat/completions", headers=headers,
                         json={"model": model, "messages": [{"role": "user", "content": "Reply OK."}],
-                              "max_tokens": 1, "stream": False},
+                              "max_tokens": 1, "stream": False,
+                              **model_policy.required_reasoning_fields(model)},
                         timeout=(2, 30), allow_redirects=False,
                     ) as response:
                         if response.status_code == 200 and response.json().get("choices"):
@@ -326,10 +333,14 @@ def runtime_provenance() -> dict:
             installed[spec.name] = None
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
                               text=True, timeout=5, check=False).stdout.strip()
+    changes = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True,
+                             text=True, timeout=5, check=False)
     return {
         "git_revision": revision or None,
+        "working_tree_dirty": bool(changes.stdout) if changes.returncode == 0 else None,
         "source_sha256": hashlib.sha256(
             Path(__file__).read_bytes() + Path(profiles.__file__).read_bytes()
+            + Path(model_policy.__file__).read_bytes() + model_policy.CATALOG.read_bytes()
         ).hexdigest(),
         "runtimes": installed, "tiktoken_version": importlib.metadata.version("tiktoken"),
     }
@@ -348,12 +359,15 @@ def run_profile(profile: dict, *, url: str, model: str, encoding, output_dir: Pa
     headers = headers or {}
     records: list[dict] = []
     run_id = uuid.uuid4().hex
+    thinking = model_policy.required_reasoning_effort(model)
+    if thinking is None:
+        thinking = "disabled_requested" if no_thinking else "server_default"
     metadata = {"profile": profile, "model": model, "url": url, "seed": seed,
                 "run_id": run_id, "leaderboard_comparable": False,
                 "temperature": temperature, "top_p": 1, "request_timeout_s": timeout,
-                "thinking": "disabled_requested" if no_thinking else "server_default",
+                "thinking": thinking,
                 "max_output_tokens_by_workload": {
-                    item["id"]: item.get("max_output_tokens", item["min_output_tokens"] * 3 + 256)
+                    item["id"]: profiles.output_token_cap(item, thinking)
                     for item in profile["workloads"]
                 },
                 "software": runtime_provenance(),
@@ -418,7 +432,8 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--timeout", type=float, default=1800)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--no-thinking", action="store_true", help="Request enable_thinking=false and record it in provenance")
+    parser.add_argument("--no-thinking", action="store_true",
+                        help="Disable thinking for models without a required reasoning effort")
     parser.add_argument("--prepare-tokenizer", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--config", type=Path, default=local_config.DEFAULT_CONFIG)
@@ -429,6 +444,12 @@ def main(argv: list[str] | None = None):
         return
     profile = profiles.get_profile(profiles.load_profiles(), args.profile)
     if args.dry_run:
+        if args.model and (effort := model_policy.required_reasoning_effort(args.model)):
+            profile = {**profile, "model": args.model, "thinking": effort,
+                       "max_output_tokens_by_workload": {
+                           item["id"]: profiles.output_token_cap(item, effort)
+                           for item in profile["workloads"]
+                       }}
         print(json.dumps(profile, indent=2))
         return
     if not args.model:

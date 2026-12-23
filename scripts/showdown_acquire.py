@@ -578,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--tier", nargs="+", default=["core"],
-                       help="core | method | derivative | optional | all")
+                       help="core | method | optional | all")
         p.add_argument("--artifact", nargs="+", help="Explicit artifact id(s); overrides --tier")
 
     ip = sub.add_parser("inventory", help="What is on disk, per artifact")

@@ -8,12 +8,24 @@ detector that turns that into a visible doctor failure.
 from __future__ import annotations
 
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import local_doctor as doctor
 import serving_runtime as sr
+
+
+def test_mlx_install_paths_agree_with_lockfile():
+    root = Path(__file__).resolve().parents[1]
+    requirements = set((root / "requirements.txt").read_text().splitlines())
+    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    packages = tomllib.loads((root / "uv.lock").read_text())["package"]
+    for name in ("mlx", "mlx-lm", "mlx-vlm"):
+        version, = [package["version"] for package in packages if package["name"] == name]
+        assert f"{name}=={version}" in requirements
+        assert f"{name}=={version}" in project["dependencies"]
 
 
 def _patched_source(tmp_path: Path, drop: set[str] = frozenset()) -> Path:

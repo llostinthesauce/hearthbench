@@ -1,23 +1,35 @@
-# Harness configs for the local MLX server
+# Harness configs for local serving
 
-`pi.models.json`     -> ~/.pi/agent/models.json   (copy of the live file, 2026-09-23)
-`hermes.config.yaml` -> ~/.hermes/config.yaml     (UNVERIFIED - hermes not installed)
+`pi.models.json` is the core-owned template for Pi's three local provider entries.
+Endpoints come from `configs/local.toml`; sampling stays server-side in the model
+catalog and launcher. Pi sends no fixed sampler overrides. LM Studio's own server
+settings remain its responsibility. Existing client context budgets are conservative
+client limits, not measurements of every loaded model's capacity.
 
-The live `~/.pi/agent/models.json` is the source of truth; refresh this copy
-after editing it. Both local endpoints advertise a 65,536-token context window:
-the measured ceiling for Qwen3.8-27B on this Mac (`docs/SERVING.md` §4), so a
-client compacts before the server runs out of Metal memory. Raise it only for a
-session on a model measured to hold more.
+Run `llm pi check` to detect drift (also included in `llm doctor`). Run
+`llm pi sync` to preview, then `llm pi sync --apply` to write with dated backups
+and atomic per-file replacements. This updates `llamacpp`, `mlx`, `lmstudio`
+provider entries and `defaultProvider`, `defaultModel`, `defaultThinkingLevel`.
+On an existing loopback oMLX Qwen4 model it sets `xhigh` as the sole level
+and removes the old off preset. The local oMLX service also enforces that effort.
+Malformed JSON, invalid provider structure, symlinks, or non-loopback endpoints
+fail before writing. Do not copy the template over the entire live models file.
 
-Pi also needs `~/.pi/agent/settings.json`:
+With `serving.omlx.default_model` set, bare `pi` selects that alias, for example
+`omlx/qwen4-35b-oq6e` at xhigh. Sync reads the existing local oMLX alias
+and its limits (196,608 context and 65,536 maximum generated tokens). It
+keeps the existing key and compaction policy. Without that opt-in the startup
+defaults are `mlx` / `default_model` / thinking `off`. The generic GGUF
+profile is bounded by the smallest installed chat allocation and 262,144,
+with at most 65,536 output tokens. Direct MLX stays at 65,536 / 32,768.
 
-    "defaultProvider": "mlx", "defaultModel": "default_model", "defaultThinkingLevel": "off"
+`hermes.config.yaml` is an untested example.
 
-so a bare `pi` opens on whatever is loaded on :8085.
+The evidence below is historical and does not define current serving defaults.
 
 ---
 
-## ROOT CAUSE of the agentic repetition loop: reasoning / reasoning_content
+## Historical September investigation: reasoning / reasoning_content
 
 **Fixed 2026-09-07 by `patches/mlx_lm/01-reasoning-content-alias.patch`.**
 
@@ -48,11 +60,11 @@ fixes the unmodified client request. Every client connected to the patched serve
 ### Reapplying the patch
 
 Any mlx-lm reinstall overwrites it. See `patches/mlx_lm/README.md` for how to
-reapply all three serving fixes to the core `.venv`.
+reapply all four serving fixes to the core `.venv`.
 
 ---
 
-## Qwen thinking is opt-in; medium is the ceiling
+## Qwen3.8 thinking is opt-in with a medium ceiling
 
 The reasoning-history alias remains required for multi-turn tool use, but it does not make
 `xhigh` universally safe. A later single-turn exact-word-count request looped for 28,598
