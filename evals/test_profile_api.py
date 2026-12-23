@@ -40,6 +40,10 @@ def server():
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.end_headers()
             try:
+                if "hidden_primer" in counts and payload["max_tokens"] == 1:
+                    chunk = {"choices": [{"delta": {}, "finish_reason": counts["hidden_primer"]}]}
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode())
+                    return
                 content = "thinking" if counts["echo"] else "café " * 20
                 for delta in ({"reasoning_content": "thinking"}, {"content": content}):
                     time.sleep(0.02)
@@ -247,6 +251,27 @@ def test_profile_primes_warm_requests_and_writes_valid_summaries(server, tmp_pat
     assert metrics["output_tokens_per_second"]["independent_batches"] == 2
     assert metrics["batch_tokens_per_second"]["observations"] == 2
     assert json.loads((output / "manifest.json").read_text())["leaderboard_comparable"] is False
+
+
+@pytest.mark.parametrize(("finish", "primed"), [("length", True), (None, False)])
+def test_warm_up_accepts_a_hidden_first_token_but_not_an_empty_stream(server, tmp_path, finish, primed):
+    # Gemma 12B's first token is a thinking marker, which llama.cpp sends with no text.
+    url, counts = server
+    counts["hidden_primer"] = finish
+    profile = profiles.get_profile(profiles.load_profiles(), "aa_local_smoke")
+    profile["workloads"] = [{"id": "fixture", "input_tokens": 1024, "min_output_tokens": 12}]
+    profile["aggregation"]["min_samples"] = 1
+
+    def run():
+        return runner.run_profile(profile, url=url, model="fixture", encoding=FixtureEncoding(),
+                                  output_dir=tmp_path / "run", timeout=10)
+
+    if primed:
+        assert run()["profile_conformant"] is True
+        assert [p["max_tokens"] == 1 for p in counts["payloads"]] == [True, False]
+    else:
+        with pytest.raises(RuntimeError, match="Warm-up failed"):
+            run()
 
 
 def test_tokenizer_download_requires_explicit_preparation(tmp_path, monkeypatch):

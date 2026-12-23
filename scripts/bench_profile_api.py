@@ -189,6 +189,16 @@ def measure_request(url: str, model: str, prompt: str, max_tokens: int, encoding
     }
 
 
+def primed(row: dict) -> bool:
+    """Whether a one-token warm-up reached the model.
+
+    The only token can be a hidden thinking marker, which servers send with no
+    text. A stream that ends without a finish reason still counts as a failure.
+    """
+    return row["status"] in {"ok", "reasoning_echo_no_answer"} or (
+        row["status"] == "no_tokens" and row["finish_reason"] in ("length", "max_tokens"))
+
+
 class MemorySampler:
     """Sample owned server process-tree RSS; Metal allocator memory is separate."""
     def __init__(self, pid: int | None):
@@ -389,7 +399,7 @@ def run_profile(profile: dict, *, url: str, model: str, encoding, output_dir: Pa
                     with owned_server(command, url, headers, output_dir / "server.log", model=model) as pid:
                         if cache == "warm":
                             priming = run_batch(prompts, pid=pid, max_tokens=1, **request_args)
-                            if any(row["status"] not in {"ok", "reasoning_echo_no_answer"} for row in priming):
+                            if not all(primed(row) for row in priming):
                                 raise RuntimeError("Warm-up failed; no warm measurements were labeled")
                         rows = run_batch(prompts, pid=pid,
                                          max_tokens=metadata["max_output_tokens_by_workload"][workload["id"]],
