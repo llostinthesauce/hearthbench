@@ -1,160 +1,193 @@
 # hearthbench
 
-A local-first control plane for **serving, inventorying and benchmarking LLMs on
-Apple Silicon**. It finds the models already on disk, launches the right backend
-(`mlx_lm`, `mlx_vlm`, `llama.cpp` or an installed oMLX app) on fixed loopback ports, and runs
-reproducible speed and behavioural benchmarks against whatever is being served.
+Serves, inventories and benchmarks local LLMs on Apple Silicon Macs, using MLX and llama.cpp. It's for people who already keep model weights on their own machine and want one command to run them and a consistent way to compare them.
 
-Built for and measured on a single 64 GB M-series Mac. Nothing leaves the
-machine: no cloud calls, telemetry or non-loopback serving.
+It was built and measured on a single M5 Pro MacBook Pro with 64 GB of memory. Other Macs are untested.
 
-**[Results viewer →](docs/results/index.html)** · [summary data](docs/results/summary.json)
+## What it does
 
-## Highlights
+- **Finds models.** Scans LM Studio's model folder and registers only complete models. It checks the GGUF header and that every shard of a split file is present. For MLX it reads each safetensors header and checks the tensor offsets against the file size, so a half-finished download doesn't get served.
+- **Serves them.** `llm serve` picks a backend from the files on disk and starts it on a fixed local port. Family names such as `qwen27` resolve to a preferred build.
+- **Repairs `mlx_lm`.** The MLX text server needs four fixes that aren't upstream. They're kept as [patches](patches/mlx_lm/README.md), and the launcher refuses to start `mlx_lm` if one is missing.
+- **Tests behavior.** Evals cover tool calling, multi-step agent tasks, reasoning, grounding, long context, instruction following and determinism. Everything is scored by code; no eval uses another model as the judge.
+- **Runs everyday tasks.** `llm bench work` gives one or two models the same 15 seeded tasks, such as code review and reconciling data. It can also produce a blind side-by-side review sheet.
+- **Reports gaps.** An unfinished run is marked `exhaustive: false`. An eval that aborted counts as missing, not as zero.
 
-- **One serving path.** `scripts/serve_local.sh` is the only thing that starts a
-  model server; the TUI, benchmarks and coding agents (opencode, pi) all borrow
-  it. Ports are fixed: `:8085` MLX, `:8080` llama.cpp, `:18333` oMLX.
-- **Patched `mlx_lm` server.** Four small, documented fixes
-  ([patches/mlx_lm](patches/mlx_lm/README.md)): a `reasoning_content` alias,
-  repetition and presence penalties, a Metal OOM shield, and respecting explicit
-  zero penalties. A doctor command detects when a reinstall has reverted them,
-  and a script reapplies them.
-- **Safe model inventory.** Only complete models get registered: GGUF headers are
-  checked, split GGUFs must have every shard, and MLX safetensors are checked for
-  intact headers and tensor ranges. Nothing downloads during serving.
-- **Memory-aware benchmarking.** A supervisor stops a queue when free unified
-  memory falls below a floor. Peak memory is measured as system unified memory,
-  not process RSS, because MLX weights live in Metal buffers.
-- **Everyday-work benchmark.** `llm bench work` runs 15 seeded tasks (code review,
-  data reconciliation, evidence, revisions, tool workflows, a small Pi workspace)
-  against one or two local models, with blind side-by-side review sheets.
-- **Eval suite.** Tool calling, multi-step agent tasks, hard reasoning,
-  grounding, long-context synthesis, needle-in-a-haystack, IFEval-style
-  instruction following, and determinism. Optional dataset evals (HumanEval,
-  MMLU-Pro, GSM8K) need explicit opt-in flags.
-- **Honest reporting.** Partial runs are labelled `exhaustive: false`, aborted
-  evals count as missing rather than zero, and capability indices built from
-  different sets of axes are flagged as not comparable.
+Servers bind to `127.0.0.1` by default, inference is local, and there's no telemetry. A few commands do go online when you ask them to: `llm update --check`, anything with `--fetch`, `llm bench --prepare-tokenizer`, and the showdown's model downloader.
 
-## Headline result: Qwen3.8-27B quantization showdown
+## Quick start
 
-Nine quantization and runtime configurations of the same 27B model, each served
-at 73,728 context and scored on eight behavioural axes, three repeats each:
+You need:
 
-| Configuration | Runtime | Disk GB | Gen tok/s | Capability |
-|---|---|---:|---:|---:|
-| `mlx-community` oQ4 (mixed precision) | mlx_lm | 16.7 | 16.8 | **0.987** |
-| bartowski Q5_K_M | llama.cpp | 20.9 | 12.9 | **0.987** |
-| lmstudio MLX 4-bit | mlx_lm | 16.1 | **17.3** | 0.984 |
-| bartowski Q4_K_M | llama.cpp | 17.4 | 14.9 | 0.984 |
-| lmstudio MLX 8-bit | mlx_lm | 29.5 | 9.5 | 0.945 (partial) |
+- an Apple Silicon Mac
+- Python 3.13 and [`uv`](https://docs.astral.sh/uv/)
+- `llama-server` for GGUF models: `brew install llama.cpp`
+- models under `~/.lmstudio/models/<org>/<model>/`, which is LM Studio's layout
 
-Takeaways for this machine: the mixed-precision 4-bit MLX build matches the best
-quality of any configuration at the smallest footprint and nearly the top speed.
-Going to 8-bit costs about half the generation speed and buys no measurable
-capability. 65,536 tokens is the practical context ceiling on 64 GB; 131K OOMs
-during prefill. Full table, per-axis scores and the September serving pass are
-in the [results viewer](docs/results/index.html). Methodology:
-[docs/QWEN38_SHOWDOWN.md](docs/QWEN38_SHOWDOWN.md).
-
-## Layout
-
-```text
-llm.py                  CLI entry point (`llm serve`, `status`, `doctor`, `models` …)
-bench_tui.py            interactive benchmark/serving TUI
-scripts/                serving lifecycle, model registry, benchmark runners, reports
-evals/                  eval suite (offline, agentic, dataset) and the test suite
-configs/                model catalog, benchmark profiles, example local config
-patches/mlx_lm/         the serving fixes and their README
-docs/                   serving guide, benchmark methodology, results viewer
-webgui/                 optional legacy web UI
-```
-
-## Setup
-
-Requires macOS on Apple Silicon, Python 3.13 and [`uv`](https://docs.astral.sh/uv/).
-Models are expected under `~/.lmstudio/models/<org>/<model>/`, which is LM Studio's layout.
+### One-time setup
 
 ```bash
-uv sync --extra test --python 3.13
-.venv/bin/python scripts/apply_serving_patches.py    # mlx_lm fixes
-cp configs/local.example.toml configs/local.toml     # machine-only, gitignored
-.venv/bin/python llm.py models sync                  # scan disk for complete models
-.venv/bin/python llm.py doctor                       # runtime, patches, storage, endpoints
+git clone https://github.com/llostinthesauce/hearthbench.git
+cd hearthbench
+uv sync --locked --extra test --python 3.13
+.venv/bin/python scripts/apply_serving_patches.py       # the four mlx_lm fixes
+.venv/bin/python llm.py shortcuts sync --apply          # installs `llm` in ~/.local/bin
 ```
+
+`~/.local/bin` has to be on your `PATH`. The shortcuts point at this checkout, so run that last line again if you move the folder. To change the model folder or the ports, copy `configs/local.example.toml` to `configs/local.toml`, which Git ignores.
+
+### First run
+
+```bash
+llm models sync     # register what's on disk
+llm doctor          # check runtimes, fixes, storage and endpoints
+llm serve           # pick a model
+```
+
+Any OpenAI-compatible client can now use `http://127.0.0.1:8080/v1` for llama.cpp or `http://127.0.0.1:8085/v1` for MLX.
 
 ## Usage
 
-```bash
-llm serve                # model/backend picker
-llm serve qwen27         # a family's preferred variant
-llm status               # what is running on each port, and which model
-llm use qwen27           # switch the model on a port
-llm stop --all           # stop every server started from here
-llm doctor               # runtime, serving fixes, storage, endpoints
-llm models sync          # rescan after adding or removing weights
-llm update --check       # installed versions against current releases
-llm pi sync              # preview matching settings for the Pi coding agent
-llm models inspect qwen27 --backend mlx   # resolved settings and context provenance
-```
+| Command | What it does |
+|---|---|
+| `llm serve gemma26` | Serve a model by family, alias or path. `--dry-run` prints the command without starting anything |
+| `llm serve --pick` | Choose a model and backend from a menu |
+| `llm status` | Show what's running on each port, and which model |
+| `llm use qwen27 --port 8085` | Swap the model on a port |
+| `llm stop --all` | Stop every server started from here |
+| `llm doctor` | Read-only check for missing fixes, bad paths and unsafe endpoints |
+| `llm models sync` | Rescan after adding or removing weights |
+| `llm models inspect qwen27 --backend llamacpp` | Show the resolved context and sampling settings, and where each came from |
+| `llm update --check` | Compare installed runtimes with current releases |
+| `llm pi sync` | Preview matching settings for the Pi coding agent. `--apply` writes them, with backups |
 
-`llm` is installed by `.venv/bin/python llm.py shortcuts sync --apply`, which writes
-small wrappers to `~/.local/bin`. Run it again if you move the checkout.
-`Local AI.command` is a double-click launcher for the same picker.
+`Local AI.command` opens `llm serve` from Finder with a double-click.
 
-### Your own models
-
-`configs/model_catalog.json` covers stock releases. To give any other model its
-own name, aliases and sampling, add it to `configs/model_catalog.local.json`,
-which Git ignores. See [docs/ADDING_MODELS.md](docs/ADDING_MODELS.md#models-only-you-use).
-
-Benchmarks:
-
-Start with [everyday work](docs/BENCHMARKS.md#everyday-work) for quality. The
-scorecard separates correct actions, format misses and interrupted requests.
+### Benchmarks
 
 ```bash
-llm bench                          # interactive TUI
-llm bench work                     # 15 everyday tasks
-llm bench work --model qwen4 --compare qwen27
-llm bench challenge --fetch        # one row each from public benchmark sets
-
-# showdown: inventory → smoke → core matrix → report
-.venv/bin/python scripts/showdown_acquire.py inventory --tier all
-.venv/bin/python scripts/showdown_run.py --mode smoke --skip-context-probe --repeats 1
-.venv/bin/python scripts/showdown_run.py --mode core --run-dir results/qwen38_showdown/core01
-.venv/bin/python scripts/showdown_report.py results/qwen38_showdown/core01
+llm bench                                         # interactive menu
+llm bench work --model qwen4 --compare qwen27     # 15 everyday tasks, two models
+llm bench challenge --fetch --dry-run             # download a small public question set
+llm bench challenge --model qwen27                # run it
 ```
 
-Runs can be resumed (`--resume`), narrowed (`--group`, `--arm`, `--evals`) and
-previewed without running anything (`--list`, `--dry-run`). Results go to
-`results/`, which is gitignored.
+Two of the 15 everyday tasks run the Pi coding agent, so they need it installed. Without `--model`, `work` uses the configured oMLX model and stops if there isn't one. Results go to `results/`, which Git ignores. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) explains the scoring and which numbers can be compared.
 
-## Tests
+## How it works
+
+```mermaid
+flowchart LR
+    CLI[llm CLI and menus] --> L[scripts/serve_local.sh]
+    B[Benchmark runners] --> L
+    R[(Model catalog<br/>and local registry)] --> L
+    L --> A["llama.cpp :8080"]
+    L --> M["mlx_lm or mlx_vlm :8085"]
+    L --> O["oMLX :18333, optional"]
+    C[OpenAI-compatible clients] --> A
+    C --> M
+    C --> O
+```
+
+Everything that starts a model goes through one script, `scripts/serve_local.sh`. An earlier setup had two Python environments carrying different halves of the same `mlx_lm` fixes, which made failures hard to trace. With one launcher, the benchmarks measure the same server you use day to day.
+
+The model list is split in two. `configs/model_catalog.json` is committed and holds matching rules, sampling settings and preferred builds. `configs/models.local.json` is generated and holds the real paths on your machine.
+
+The fixes cover problems found in use:
+
+| Fix | Without it |
+|---|---|
+| `reasoning_content` alias | Qwen loses its earlier reasoning in long tool sessions and starts repeating itself |
+| Server-side penalties | The default 20-token window can't see reasoning loops that recur 1,000 to 1,200 tokens apart |
+| Metal out-of-memory shield | The generation thread dies and every client waits for its own timeout |
+| Explicit zero penalties | A request can't switch off a penalty the server sets by default |
+
+Reinstalling `mlx-lm` silently removes all four. `llm doctor` names any that are missing, and `scripts/apply_serving_patches.py` puts them back.
+
+## Qwen3.8-27B quantization results
+
+In September 2026 I compared nine builds of Qwen3.8-27B to see what lower precision costs. Each was served with a 73,728-token context and scored on eight kinds of task, with thinking off and prompts up to 65,536 tokens.
+
+| Build | Runtime | Disk GB | Prompt tok/s | Output tok/s | Score |
+|---|---|---:|---:|---:|---:|
+| lmstudio-community MLX 4-bit | mlx_lm | 16.1 | 255.2 | 17.3 | 0.984 |
+| mlx-community oQ4 (mixed precision) | mlx_lm | 16.7 | 248.4 | 16.8 | 0.987 |
+| lmstudio-community MLX 5-bit | mlx_lm | 19.4 | 239.4 | 14.6 | 0.976 |
+| lmstudio-community MLX 6-bit | mlx_lm | 22.8 | 196.1 | 12.6 | 0.985 (7 of 8) |
+| lmstudio-community MLX 8-bit | mlx_lm | 29.5 | 208.9 | 9.5 | 0.945 (6 of 8) |
+| bartowski Q4_K_M | llama.cpp | 17.4 | 210.9 | 14.9 | 0.984 |
+| lmstudio-community Q4_K_M | llama.cpp | 17.7 | 211.6 | 15.4 | 0.938 |
+| bartowski Q5_K_M | llama.cpp | 20.9 | 203.3 | 12.9 | 0.987 |
+| bartowski Q6_K | llama.cpp | 23.9 | 208.8 | 11.5 | 0.984 |
+
+The score is a plain average of the task types that finished. The 6-bit and 8-bit MLX builds didn't finish all eight, so their scores don't compare directly with the rest.
+
+What I take from it:
+
+- **Most builds tie.** The tests were too easy to separate them, and gaps of a few thousandths mean nothing here. On these tasks the larger files bought no measurable improvement.
+- **Output speed falls with size.** The 8-bit MLX build generated text at a little over half the speed of the 4-bit one.
+- **The same label can hide a different model.** Two publishers' `Q4_K_M` files scored 0.984 and 0.938. The weaker one scored 0.8 on agent tasks and 0.83 on following instructions, where the other scored 1.0 on both.
+
+Some conditions matter when reading the table:
+
+- The llama.cpp builds used an 8-bit KV cache (the memory of earlier tokens), and the MLX builds used full precision. A gap between runtimes isn't purely down to the weights.
+- It covers weight quantization only. The runner also has KV-cache, speculative decoding and reasoning experiments, but no results from those are reported here.
+- **Running it today won't reproduce these numbers.** The launcher now always serves Qwen3.8-27B with thinking on at `xhigh`, even when the runner asks for it off. Runtimes and sampling defaults have changed since September too.
+
+The method, pinned model revisions and commands are in [docs/QWEN38_SHOWDOWN.md](docs/QWEN38_SHOWDOWN.md).
+
+## Configuration
+
+Settings live in `configs/local.toml`. Without that file, the defaults below apply.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `models.root` | `~/.lmstudio/models` | Where to look for weights |
+| `endpoints.llamacpp.base_url` | `http://127.0.0.1:8080/v1` | llama.cpp server |
+| `endpoints.mlx.base_url` | `http://127.0.0.1:8085/v1` | MLX server |
+| `endpoints.omlx.base_url` | `http://127.0.0.1:18333/v1` | Optional oMLX app |
+| `endpoints.lmstudio.base_url` | `http://127.0.0.1:1234/v1` | LM Studio. `llm stop` leaves it alone |
+| `serving.omlx.default_model` | unset | If set, a bare `llm serve` starts oMLX instead of the picker |
+
+To give your own models names, aliases and sampling settings, see [docs/ADDING_MODELS.md](docs/ADDING_MODELS.md#models-only-you-use).
+
+## Project layout
+
+```text
+llm.py               the `llm` command
+bench_tui.py         interactive benchmark menu
+scripts/             launcher, model registry, benchmark runners, reports
+evals/               the evals, plus most of the test suite
+configs/             model catalog, benchmark profiles, example settings
+patches/mlx_lm/      the four server fixes
+webgui/              older browser interface, started with `llm web`
+docs/                guides
+```
+
+## Limits
+
+- Long prompts can run out of memory on a 64 GB Mac. In early tests, 131,072-token prompts exhausted Metal memory on MLX. The limit depends on the model, build and backend.
+- `--ctx` sets the context for llama.cpp only. MLX grows its cache as needed.
+- The optional HumanEval benchmark runs code written by the model. It has timeouts and resource limits, but it isn't a security sandbox. It only runs if you pass `--allow-code-execution`.
+- Scores are for comparing models on your own machine. They aren't leaderboard results.
+
+## Development
 
 ```bash
 .venv/bin/python -m pytest -q
 .venv/bin/python scripts/smoke_test.py
 ```
 
-The smoke test is a static gate. Besides checking that scripts compile and
-schemas agree, it fails if any tracked file contains a local path, a
-credential-like value, or a name listed in your private `.leakpatterns` file
-(see `.leakpatterns.example`).
+The smoke test is a static check. It compiles every script, looks for duplicated prompts and mismatched CSV columns, and fails if a tracked file contains a local path or something that looks like a credential. [CONTRIBUTING.md](CONTRIBUTING.md) covers conventions and how to add an eval.
 
-## Documentation
-
-| Document | Purpose |
+| Guide | Covers |
 |---|---|
-| [docs/SERVING.md](docs/SERVING.md) | What is served where, lifecycle, every knob, the mlx_lm fixes |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Methodology, metrics, eval scoring, interpretation |
-| [docs/QWEN38_SHOWDOWN.md](docs/QWEN38_SHOWDOWN.md) | The Qwen3.8-27B quantization experiment |
-| [docs/AGENTIC_BENCHMARK.md](docs/AGENTIC_BENCHMARK.md) | Short local agent-task preset |
-| [docs/ADDING_MODELS.md](docs/ADDING_MODELS.md) | Model storage, discovery, catalog fields |
-| [docs/MODEL_NOTES.md](docs/MODEL_NOTES.md) | Model landscape notes |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Development conventions |
+| [Serving](docs/SERVING.md) | Ports, lifecycle, every setting and the `mlx_lm` fixes |
+| [Benchmarks](docs/BENCHMARKS.md) | Methods, metrics and scoring |
+| [Agent benchmark](docs/AGENTIC_BENCHMARK.md) | A short set of agent tasks |
+| [Adding models](docs/ADDING_MODELS.md) | Storage, discovery and catalog fields |
+| [Model notes](docs/MODEL_NOTES.md) | Findings for individual models |
 
 ## License
 
-MIT
+[MIT](LICENSE)
