@@ -45,7 +45,7 @@ The [local capacity tests](SERVING.md#omlx-and-pi) describe the measured
 inputs and remaining memory. The model's published budgets for thinking and
 answering are separate. The clients here use a combined ceiling.
 
-`llm serve qwen4` selects the [ggml-org Q4_K_M GGUF and vision projector](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/tree/139730111990ae9f6dee8c4660d15a3b7a127c95).
+`llm serve qwen4` selects the [ggml-org Q4_K_M GGUF and vision projector](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF).
 The current Homebrew llama.cpp 1.1.1 (b12977) serves this model. The
 machine-local `[serving.llamacpp.models.qwen4_35b_moe]` setting allocates a
 262,144-token window. The weights declare 1,048,576. `llm serve qwen4 --ctx N`
@@ -231,7 +231,7 @@ Three questions the combined report answers that a throughput number cannot:
 
 - [LLM Releases tracker](https://www.llm-releases.com/)
 - [July 2026 open-weight wave](https://www.digitalapplied.com/blog/open-weight-model-wave-july-2026-momentum-tracker)
-- [poolside/Laguna-XS-2.1](https://huggingface.co/poolside/Laguna-XS-2.1) · [GGUF](https://huggingface.co/poolside/Laguna-XS-2.1-GGUF) · [MLX 5-bit](https://huggingface.co/AtomicChat/Laguna-XS-2.1-MLX-5bit)
+- [poolside/Laguna-XS-2.1](https://huggingface.co/poolside/Laguna-XS-2.1) · [GGUF](https://huggingface.co/poolside/Laguna-XS-2.1-GGUF) · MLX 5-bit (`AtomicChat/Laguna-XS-2.1-MLX-5bit`, no longer public)
 - [CohereLabs/North-Mini-Code-1.0](https://huggingface.co/CohereLabs/North-Mini-Code-1.0) · [GGUF](https://huggingface.co/bartowski/North-Mini-Code-1.0-GGUF)
 - [Gemma 4 stealth update](https://the-decoder.com/gemma-4-gets-a-stealth-update-that-fixes-tool-calling-bugs-and-truncated-responses-under-the-same-name/)
 - [Mistral open-weight launch confirmation](https://aiweekly.co/alerts/mistral-confirms-open-weight-model-launch-as-arr-tops-400m)
