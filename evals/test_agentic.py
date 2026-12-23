@@ -356,7 +356,7 @@ def _local_turns(recover=False):
                       'find': '"repetition_context_size": 128',
                       'replace': '"repetition_context_size": 2048'}))
     turns += [_call('read_file', {'path': path}) for path in
-              ('README.md', 'docs/CURRENT.md', 'configs/serving.json', 'consumers/mycelium.json')]
+              ('README.md', 'docs/CURRENT.md', 'configs/serving.json', 'consumers/desktop.json')]
     turns += [_call('record_finding', {'key': 'root_cause', 'value': 'Config drifted from policy-7.'}),
               _call('apply_patch', {'path': 'configs/serving.json', 'find': '"enable_thinking": true',
                                    'replace': '"enable_thinking": false'}),
@@ -419,7 +419,7 @@ def test_doc_provenance_scores_file_not_narration(tmp_path):
               'enable_thinking': False, 'repetition_context_size': 2048,
               'consumer_owns_serving': False, 'readiness': 'minimal_completion'}
     turns = [_call('read_file', {'path': p}) for p in ('docs/CURRENT.md', 'archive/HANDOFF.md',
-             'scripts/serve_local.sh', 'consumers/mycelium.json')]
+             'scripts/serve_local.sh', 'consumers/desktop.json')]
     turns += [_call('write_file', {'path': 'reports/serving_audit.json', 'content': json.dumps(report)}),
               _call('finish', {'summary': 'Recorded verified policy.'})]
     traj = run_trajectory(FakeClient(turns), ws, task_id=task.task_id, trial=0,

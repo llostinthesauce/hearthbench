@@ -15,7 +15,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import csv
 import gc
 import os
 import sys
@@ -46,7 +45,7 @@ FIELDS = [
     "ctx_cap", "ctx_used", "prompt_tokens", "gen_tokens",
     "prompt_tps", "gen_tps", "ttft_s", "peak_mem_pct", "status",
     "quant", "concurrency", "mtp", "draft_tokens", "draft_accepted_tokens",
-    "draft_accept_rate", "token_count_method", "generated_text",
+    "draft_accept_rate", "token_count_method", "generated_text", "ctx_clamp",
 ]
 
 DEFAULT_COOLDOWN = 30
@@ -82,6 +81,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from prompts import PASSES, build_prompt_for_pass
+from benchmark_csv import append_measurement, context_clamp
 import memutil
 
 
@@ -98,14 +98,6 @@ class MemSampler:
     def stop(self) -> float:
         self._stop.set(); self._t.join(timeout=2)
         return round(self.peak, 1)
-
-
-def _csv_append(row: dict, path: Path) -> None:
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        if new: w.writeheader()
-        w.writerow(row)
 
 
 def run_benchmark(model_repo: str, passes: list[dict], output_dir: Path,
@@ -165,35 +157,34 @@ def run_benchmark(model_repo: str, passes: list[dict], output_dir: Path,
 
     for i, p in enumerate(passes):
         raw_ctx = p["ctx"]
-        clamp_status: str | None = None
         if raw_ctx == -1:
             raw_ctx = _safe_model_cap_ctx(model_size_gb, ctx_cap, mem_guard, architecture) if model_size_gb > 0 else ctx_cap
             if raw_ctx == 0:
-                _csv_append({"timestamp": datetime.now().isoformat(), "run_id": run_id,
+                append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
                     "model_name": model_name, "backend": "MLX_DIRECT", "pass_name": p["id"],
                     "ctx_cap": ctx_cap, "ctx_used": 0, "prompt_tokens": 0, "gen_tokens": 0,
                     "prompt_tps": 0.0, "gen_tps": 0.0, "ttft_s": 0.0,
                     "peak_mem_pct": round(memutil.virtual_memory().percent, 1),
                     "status": "skipped_kv_oom", "quant": quant, "concurrency": 1,
-                    "mtp": "on" if draft else "off", "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none", "generated_text": ""}, out_csv)
+                    "mtp": "on" if draft else "off", "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none", "generated_text": ""})
                 print(f"  SKIP {p['id']}: would OOM at ctx_cap={ctx_cap}")
                 continue
         elif architecture == "dense" and model_size_gb > 20.0 and raw_ctx > 0:
             safe_ctx = _safe_model_cap_ctx(model_size_gb, ctx_cap, mem_guard, architecture)
             if 0 < safe_ctx < raw_ctx:
-                clamp_status = f"clamped_ctx_{raw_ctx}_to_{safe_ctx}"
                 raw_ctx = safe_ctx
         ctx_used = min(raw_ctx, ctx_cap)
+        ctx_clamp = context_clamp(ctx_cap if p["ctx"] == -1 else p["ctx"], ctx_used)
         prompt_text, target_prompt_tokens = build_prompt_for_pass(p, ctx_used)
 
         mem_pct = memutil.virtual_memory().percent
         if mem_pct >= mem_guard:
-            _csv_append({"timestamp": datetime.now().isoformat(), "run_id": run_id,
+            append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
                 "model_name": model_name, "backend": "MLX_DIRECT", "pass_name": p["id"],
                 "ctx_cap": ctx_cap, "ctx_used": ctx_used, "prompt_tokens": 0, "gen_tokens": 0,
                 "prompt_tps": 0.0, "gen_tps": 0.0, "ttft_s": 0.0, "peak_mem_pct": round(mem_pct, 1),
-                "status": f"skipped_mem_{mem_pct:.0f}pct", "quant": quant, "concurrency": 1,
-                    "mtp": "on" if draft else "off", "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none", "generated_text": ""}, out_csv)
+                "status": f"skipped_mem_{mem_pct:.0f}pct", "ctx_clamp": ctx_clamp, "quant": quant, "concurrency": 1,
+                "mtp": "on" if draft else "off", "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none", "generated_text": ""})
             print(f"  SKIP {p['id']}: mem {mem_pct:.0f}%")
             continue
 
@@ -221,6 +212,8 @@ def run_benchmark(model_repo: str, passes: list[dict], output_dir: Path,
 
             if response and response.finish_reason not in ("stop", "length", None):
                 status = f"done:{response.finish_reason}"
+            elif not gt_out:
+                status = "no_tokens"
 
         except Exception as exc:
             status = f"error:{exc}"
@@ -228,19 +221,17 @@ def run_benchmark(model_repo: str, passes: list[dict], output_dir: Path,
             peak = mem_sampler.stop()
 
         token_count_method = "mlx_native" if status == "ok" else "none"
-        if clamp_status:
-            status = f"ok_{clamp_status}"
-        if target_prompt_tokens and pt_out and pt_out < int(target_prompt_tokens * 0.8):
+        if status == "ok" and target_prompt_tokens and 0 < pt_out < int(target_prompt_tokens * 0.8):
             status = f"underfilled_context_prompt_{pt_out}_target_{target_prompt_tokens}"
 
-        _csv_append({"timestamp": datetime.now().isoformat(), "run_id": run_id,
+        append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
             "model_name": model_name, "backend": "MLX_DIRECT", "pass_name": p["id"],
             "ctx_cap": ctx_cap, "ctx_used": ctx_used, "prompt_tokens": pt_out, "gen_tokens": gt_out,
             "prompt_tps": round(pt_tps, 2), "gen_tps": round(gen_tps_s, 2),
             "ttft_s": round(ttft, 3), "peak_mem_pct": peak,
-            "status": status, "quant": quant, "concurrency": 1,
+            "status": status, "ctx_clamp": ctx_clamp, "quant": quant, "concurrency": 1,
             "mtp": "on" if draft else "off", "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": token_count_method,
-            "generated_text": "".join(generated_chunks)}, out_csv)
+            "generated_text": "".join(generated_chunks)})
 
         ok = status == "ok"
         print(f"  {'OK' if ok else 'FAIL'} {p['id']}: ttft {ttft:.2f}s · "

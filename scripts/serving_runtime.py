@@ -2,7 +2,7 @@
 """The one serving runtime: which interpreter serves models, and is it patched.
 
 This repository is the single core place local inference is served from. Every
-consumer — the TUI, the benchmarks, opencode, pi, Mycelium — borrows this
+consumer, including the TUI, benchmarks and external clients, borrows this
 interpreter rather than resolving its own. The rule is: core decides *how* to
 serve, consumers decide *what* to serve.
 

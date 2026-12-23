@@ -1,13 +1,8 @@
 """`--fatal-worker` must turn an invisible hang into an observable death.
 
 `mlx_lm.server` can outlive its own generation thread: the HTTP server keeps
-answering `/v1/models` while no request can ever complete. A parent that
-supervises the server process — Mycelium's `BackendSupervisor` — treats a
-reachable port as a live runtime and waits forever.
-
-This coverage moved here from Mycelium when the behaviour moved here, so the
-test lives beside the code it exercises rather than beside the consumer that
-needs it.
+answering `/v1/models` while no request can ever complete. A supervisor
+that treats a reachable port as a live runtime can wait forever.
 """
 from __future__ import annotations
 

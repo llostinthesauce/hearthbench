@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Start, inspect, and stop local model servers — one implementation.
 
-`webgui/serve.py` and `llama_serve_menu.py` each grew their own copy of the
-lsof port-kill and the health probe. Two copies of "how do I stop a server"
-is the same drift this repository is trying to remove one level up, so they
-live here and both callers borrow them.
+The web GUI, CLI, and picker share the same server inspection and stop logic.
 
 Nothing in this module launches a server: `scripts/serve_local.sh` is the only
 thing that does that. This module stops them and reports what is running.
@@ -160,6 +157,18 @@ def stop(port: int, timeout: float = 12.0) -> tuple[bool, str]:
     if port_pids(port):
         return False, f"port {port} still held by pid {', '.join(map(str, port_pids(port)))}"
     return True, f"force-stopped {port} (pid {', '.join(map(str, remaining))})"
+
+
+def stop_child(child: subprocess.Popen, timeout: float = 12.0) -> None:
+    """Stop and reap a server launched by this process, even before it binds."""
+    if child.poll() is not None:
+        return
+    child.terminate()
+    try:
+        child.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=timeout)
 
 
 def model_label(model: str | None) -> str:

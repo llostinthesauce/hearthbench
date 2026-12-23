@@ -2,8 +2,7 @@
 
 Two ways the launcher used to reintroduce the drift this repository exists to
 remove, silently: falling back to whatever `python3` / `mlx_lm.server` was on
-PATH when the core `.venv` was absent (under the Mycelium app that is
-Homebrew's MLX 0.32.0, which carries none of the fixes), and starting an
+PATH when the core `.venv` was absent, and starting an
 `mlx_lm.server` whose local fixes a reinstall had reverted.
 """
 from __future__ import annotations

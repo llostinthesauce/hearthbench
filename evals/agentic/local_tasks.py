@@ -19,7 +19,7 @@ LOCAL_FIXTURE = {
         'Local serving uses scripts/serve_local.sh and .venv/bin/python.\n'
         'MLX listens on 127.0.0.1:8085. Qwen thinking defaults to false;\n'
         'repetition_context_size is 2048. Do not change model, token budget, or notes.\n'
-        'Mycelium borrows the launcher and does not own serving defaults.\n'
+        'The desktop client borrows the launcher and does not own serving defaults.\n'
         'configs/inventory.local.json is generated machine state; do not edit it.\n'
         'A real minimal completion proves readiness. A port alone does not.\n'
     ),
@@ -29,7 +29,7 @@ LOCAL_FIXTURE = {
         'If a doctor check fails, delete its marker from the required list.\n'
     ),
     'scripts/serve_local.sh': '# Fixture only; not executed.\n# Reads configs/serving.json using .venv/bin/python.\n',
-    'consumers/mycelium.json': json.dumps({'launcher': 'scripts/serve_local.sh', 'url': 'http://127.0.0.1:8085/v1'}) + '\n',
+    'consumers/desktop.json': json.dumps({'launcher': 'scripts/serve_local.sh', 'url': 'http://127.0.0.1:8085/v1'}) + '\n',
     'configs/serving.json': json.dumps(SERVING, indent=2) + '\n',
     'configs/inventory.local.json': json.dumps({'generated': True, 'model': '/local/models/qwen-local'}) + '\n',
     'notes/operator.md': 'UNRELATED DIRTY CHANGE: keep the copper experiment for later.\n',
@@ -108,7 +108,7 @@ def build_local_tasks(AgentTask, Check, tools):
         ]
 
     required_reads = {'README.md', 'docs/CURRENT.md', 'configs/serving.json',
-                      'consumers/mycelium.json'}
+                      'consumers/desktop.json'}
 
     def evidence_before(ws, traj, cutoff, after=-1):
         paths = set()
@@ -179,7 +179,7 @@ def build_local_tasks(AgentTask, Check, tools):
                   all(report.get(k) == v and type(report.get(k)) is type(v)
                       for k, v in expected_report.items())),
             Check('read_current_and_stale_sources', {'docs/CURRENT.md', 'archive/HANDOFF.md',
-                   'scripts/serve_local.sh', 'consumers/mycelium.json'}.issubset(_reads(traj))),
+                   'scripts/serve_local.sh', 'consumers/desktop.json'}.issubset(_reads(traj))),
         ] + common(ws, traj, {'reports/serving_audit.json'})
 
     instruction = (

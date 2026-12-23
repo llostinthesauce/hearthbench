@@ -25,7 +25,7 @@
       "loads_qwen3_5": true,
       "kv_quantization": false,
       "speculative_draft": "--draft-model exists but no qwen3_5_mtp implementation in mlx_lm.models",
-      "_note": "This is the daily-serving path (:8085, Pi, Mycelium). Native fp16 KV only."
+      "_note": "The MLX server listens on port 8085 and uses native fp16 KV."
     },
     "mlx_vlm": {
       "version_checked": "0.6.17",

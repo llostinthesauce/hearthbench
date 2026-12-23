@@ -29,7 +29,7 @@ FIELDS = [
     "ctx_cap", "ctx_used", "prompt_tokens", "gen_tokens",
     "prompt_tps", "gen_tps", "ttft_s", "peak_mem_pct", "status",
     "quant", "concurrency", "mtp", "draft_tokens", "draft_accepted_tokens",
-    "draft_accept_rate", "token_count_method", "generated_text",
+    "draft_accept_rate", "token_count_method", "generated_text", "ctx_clamp",
 ]
 
 MAX_GEN_TPS = 300.0
@@ -40,6 +40,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import model_registry
 from prompts import PASSES
+from benchmark_csv import append_measurement, context_clamp
 import memutil
 
 
@@ -71,14 +72,6 @@ class MemSampler:
         return round(self.peak, 1)
 
 
-def _csv_append(row: dict, path: Path) -> None:
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        if new: w.writeheader()
-        w.writerow(row)
-
-
 def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
                   ctx_cap: int = 131072, model_size_gb: float = 0,
                   quant: str = "?", cooldown: int = DEFAULT_COOLDOWN,
@@ -92,23 +85,22 @@ def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
 
     for i, p in enumerate(passes):
         raw_ctx = p["ctx"]
-        clamp_status: str | None = None
         if raw_ctx == -1:
             raw_ctx = _safe_model_cap_ctx(model_size_gb, ctx_cap, mem_guard, architecture)
             if raw_ctx == 0:
-                _csv_append({"timestamp": datetime.now().isoformat(), "run_id": run_id,
+                append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
                     "model_name": model_name, "backend": "LLAMACPP_RAW", "pass_name": p["id"],
                     "ctx_cap": ctx_cap, "ctx_used": 0, "prompt_tokens": 0, "gen_tokens": 0,
                     "prompt_tps": 0.0, "gen_tps": 0.0, "peak_mem_pct": round(memutil.virtual_memory().percent, 1),
                     "status": "skipped_kv_oom", "quant": quant, "concurrency": 1, "mtp": "off",
-                    "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none"}, out_csv)
+                    "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none"})
                 continue
         elif architecture == "dense" and model_size_gb > 20.0 and raw_ctx > 0:
             safe_ctx = _safe_model_cap_ctx(model_size_gb, ctx_cap, mem_guard, architecture)
             if 0 < safe_ctx < raw_ctx:
-                clamp_status = f"clamped_ctx_{raw_ctx}_to_{safe_ctx}"
                 raw_ctx = safe_ctx
         ctx_used = min(raw_ctx, ctx_cap)
+        ctx_clamp = context_clamp(ctx_cap if p["ctx"] == -1 else p["ctx"], ctx_used)
 
         if dry_run:
             print(f"  [DRY RUN] {p['id']}: ctx={ctx_used} gen={p['gen_tokens']}")
@@ -116,12 +108,12 @@ def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
 
         mem_pct = memutil.virtual_memory().percent
         if mem_pct >= mem_guard:
-            _csv_append({"timestamp": datetime.now().isoformat(), "run_id": run_id,
+            append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
                 "model_name": model_name, "backend": "LLAMACPP_RAW", "pass_name": p["id"],
                 "ctx_cap": ctx_cap, "ctx_used": ctx_used, "prompt_tokens": 0, "gen_tokens": 0,
                 "prompt_tps": 0.0, "gen_tps": 0.0, "peak_mem_pct": round(mem_pct, 1),
-                "status": f"skipped_mem_{mem_pct:.0f}pct", "quant": quant, "concurrency": 1, "mtp": "off",
-                "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none"}, out_csv)
+                "status": f"skipped_mem_{mem_pct:.0f}pct", "ctx_clamp": ctx_clamp, "quant": quant, "concurrency": 1, "mtp": "off",
+                "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": "none"})
             print(f"  SKIP {p['id']}: mem {mem_pct:.0f}%")
             continue
 
@@ -152,20 +144,20 @@ def run_benchmark(model_path: str, passes: list[dict], output_dir: Path,
         finally:
             peak = sampler.stop()
 
-        if gen_tps > MAX_GEN_TPS:
+        if status == "ok" and gen_tps > MAX_GEN_TPS:
             gen_tps = 0.0; status = "warn_bogus_tps"
+        elif status == "ok" and not (prompt_tps > 0 and gen_tps > 0):
+            status = "missing_throughput"
 
-        token_count_method = "llama_bench_native" if status in ("ok",) or (clamp_status and not status.startswith("error")) else "none"
-        if clamp_status:
-            status = f"ok_{clamp_status}"
+        token_count_method = "llama_bench_native" if status == "ok" else "none"
 
-        _csv_append({"timestamp": datetime.now().isoformat(), "run_id": run_id,
+        append_measurement(out_csv, FIELDS, {"timestamp": datetime.now().isoformat(), "run_id": run_id,
             "model_name": model_name, "backend": "LLAMACPP_RAW", "pass_name": p["id"],
             "ctx_cap": ctx_cap, "ctx_used": ctx_used, "prompt_tokens": prompt_tokens_out,
             "gen_tokens": p["gen_tokens"], "prompt_tps": round(prompt_tps, 2),
             "gen_tps": round(gen_tps, 2), "ttft_s": 0.0, "peak_mem_pct": peak,
-            "status": status, "quant": quant, "concurrency": 1, "mtp": "off",
-            "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": token_count_method}, out_csv)
+            "status": status, "ctx_clamp": ctx_clamp, "quant": quant, "concurrency": 1, "mtp": "off",
+            "draft_tokens": 0, "draft_accepted_tokens": 0, "draft_accept_rate": 0.0, "token_count_method": token_count_method})
 
         ok = status == "ok"
         print(f"  {'OK' if ok else 'FAIL'} {p['id']}: p {prompt_tps:.0f} · g {gen_tps:.1f} t/s · mem {peak:.0f}%")

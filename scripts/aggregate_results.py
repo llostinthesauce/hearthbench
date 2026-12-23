@@ -26,6 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import model_registry
+from benchmark_csv import read_outcome
 
 API_BACKENDS = {"LLAMACPP_API", "MLX_API", "MLX_VLM_API"}
 RAW_BACKENDS = {
@@ -244,13 +245,18 @@ def _normalize(path: Path, row: Dict[str, str], lookup: Dict[str, Dict[str, Any]
     match = _registry_match({"model_name": model_name}, lookup)
     family_id = match["family_id"] if match else _clean_model_key(model_name)
     pass_name = row.get("pass_name") or row.get("test_name") or row.get("prompt_id") or path.parent.name
-    status = row.get("status") or "unknown"
+    status, ctx_clamp, ok = read_outcome(row.get("status") or "unknown", row.get("ctx_clamp") or "")
     gen_tps = _float(row.get("gen_tps"))
     if not gen_tps:
         gen_tps = _float(row.get("tokens_per_second") or row.get("total_tps"))
     prompt_tps = _float(row.get("prompt_tps"))
     if not prompt_tps:
         prompt_tps = _float(row.get("prompt_tps") or row.get("prompt_tps"))
+    # These older writers could replace an exception or timeout with a clamp
+    # label. A row without native counts or measured throughput cannot establish success.
+    if ok and status != "ok" and backend in {"MLX_DIRECT", "LLAMACPP_RAW"}:
+        if row.get("token_count_method") == "none" or not (prompt_tps > 0 and gen_tps > 0):
+            status, ok = "unverified_legacy_clamp", False
     return {
         "source": str(path),
         "timestamp": row.get("timestamp", ""),
@@ -263,6 +269,7 @@ def _normalize(path: Path, row: Dict[str, str], lookup: Dict[str, Dict[str, Any]
         "pass_order": PASS_ORDER.get(pass_name, 99),
         "ctx_cap": _int(row.get("ctx_cap")),
         "ctx_used": _int(row.get("ctx_used")),
+        "ctx_clamp": ctx_clamp,
         "prompt_tokens": _int(row.get("prompt_tokens") or row.get("n_prompt")),
         "gen_tokens": _int(row.get("gen_tokens") or row.get("n_gen")),
         "prompt_tps": prompt_tps,
@@ -270,7 +277,7 @@ def _normalize(path: Path, row: Dict[str, str], lookup: Dict[str, Dict[str, Any]
         "ttft_s": _float(row.get("ttft_s")),
         "peak_mem_pct": _float(row.get("peak_mem_pct") or row.get("peak_mem_percent")),
         "status": status,
-        "ok": status.startswith("ok") or "clamped_ctx_" in status,
+        "ok": ok,
         "quant": row.get("quant") or (match.get("quant") if match else "?"),
         "concurrency": _int(row.get("concurrency") or row.get("parallel"), 1),
         "mtp": _mtp_label(row),
@@ -312,7 +319,6 @@ def _variant_key(row: Dict[str, Any]) -> tuple[str, str, str, str, str]:
 
 def _score(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     ok_rows = [r for r in rows if r["ok"]]
-    all_status_ok = [r for r in rows if r["status"] == "ok"]
 
     duplicate_passes: list[str] = []
     by_pass_latest: Dict[str, Dict[str, Any]] = {}
@@ -339,10 +345,8 @@ def _score(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     sources = sorted({r["source"] for r in rows if r.get("source")})
 
-    all_zero = (
-        all(r["status"] == "ok" for r in all_status_ok)
-        and all(r.get("prompt_tps", 0) == 0.0 and r.get("gen_tps", 0) == 0.0 for r in all_status_ok)
-        and len(all_status_ok) > 0
+    all_zero = bool(ok_rows) and all(
+        r.get("prompt_tps", 0) == 0.0 and r.get("gen_tps", 0) == 0.0 for r in ok_rows
     )
 
     warnings: list[str] = []
@@ -377,6 +381,7 @@ def _score(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "avg_ttft_s": round(_mean(ttft_values), 3),
         "peak_mem_pct": round(max(mem_values), 1) if mem_values else 0.0,
         "statuses": sorted({r["status"] for r in rows if r["status"]}),
+        "ctx_clamps": sorted({r["ctx_clamp"] for r in rows if r.get("ctx_clamp")}),
         "token_count_methods": sorted({r["token_count_method"] for r in rows if r.get("token_count_method")}),
         "worst_token_rank": worst_rank,
         "best_token_rank": best_rank,
@@ -678,7 +683,7 @@ def write_markdown(payload: Dict[str, Any], out_path: Path) -> None:
 NORMALIZED_FIELDS = [
     "timestamp", "family_id", "model_name", "backend", "kind", "quant", "mtp",
     "pass_name", "ctx_used", "prompt_tps", "gen_tps", "ttft_s",
-    "draft_accept_rate", "recall_pass", "peak_mem_pct", "status", "source",
+    "draft_accept_rate", "recall_pass", "peak_mem_pct", "status", "source", "ctx_clamp",
 ]
 
 

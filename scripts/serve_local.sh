@@ -28,9 +28,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 # The core .venv is the only interpreter that serves models (docs/SERVING.md §6).
-# No PATH fallback: under the Mycelium app PATH's python3 is Homebrew's (MLX
-# 0.32.0, none of the fixes), and silently serving from it is how two stacks
-# carrying different halves of the same fixes came about.
+# Client environments can put a different Python and MLX version on PATH.
 PYTHON_BIN=".venv/bin/python3"
 if [[ ! -x "$PYTHON_BIN" ]]; then
     echo "ERROR: the serving interpreter is missing: $(pwd)/$PYTHON_BIN" >&2

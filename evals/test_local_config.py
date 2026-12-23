@@ -18,8 +18,7 @@ def test_missing_config_uses_loopback_and_lmstudio_root(tmp_path, monkeypatch):
     assert config["endpoints"]["llamacpp"]["base_url"] == "http://127.0.0.1:8080/v1"
     assert config["endpoints"]["mlx"]["base_url"] == "http://127.0.0.1:8085/v1"
     assert config["endpoints"]["lmstudio"]["base_url"] == "http://127.0.0.1:1234/v1"
-    # Exactly the endpoints this machine serves. :8000 used to be oMLX's
-    # default and is Mycelium's backend now; nothing here may probe it.
+    # Only configured model endpoints belong here. Port 8000 is unassigned.
     assert set(config["endpoints"]) == {"llamacpp", "mlx", "lmstudio"}
 
 

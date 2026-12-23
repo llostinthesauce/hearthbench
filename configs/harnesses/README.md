@@ -43,8 +43,7 @@ turns each carrying `reasoning` and none carrying `reasoning_content`, ~57k prom
 | A' exact request, PATCHED server       | clean      | 726 | `tool_calls` | x1  |
 
 One field renamed is the only difference between A and B. A' proves the server-side patch
-fixes the unmodified client request. Fix is server-side, so it covers pi, opencode and
-mycelium at once.
+fixes the unmodified client request. Every client connected to the patched server gets the fix.
 
 ### Reapplying the patch
 

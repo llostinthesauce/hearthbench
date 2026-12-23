@@ -124,8 +124,8 @@ def model_catalog() -> dict:
 # Lifecycle — serve / stop / status
 # ---------------------------------------------------------------------------
 
-# Track servers this GUI launched: port -> Popen. serve_local.sh exec()s the
-# real server, so the child IS the server; stop = kill by port regardless.
+# serve_local.sh exec()s the server, so the child handle stays valid throughout
+# launch and serving, regardless of which process currently owns a port.
 _CHILDREN: dict[int, subprocess.Popen] = {}
 
 # Exact model path launched on each port, so the proxy can echo it back as the
@@ -143,41 +143,61 @@ _PORT_MODEL: dict[int, str] = {}
 # polls (those would keep the server alive forever with a tab open). When no
 # activity for idle_timeout seconds AND nothing is mid-generation, the watchdog
 # unloads the model and shuts the GUI down (full teardown).
-_activity_lock = threading.Lock()
+_state_lock = threading.RLock()
 _last_activity = time.time()
 _active_requests = 0
+_shutting_down = False
 
 
 def _touch() -> None:
     global _last_activity
-    with _activity_lock:
+    with _state_lock:
         _last_activity = time.time()
 
 
-def _enter_request() -> None:
+def _enter_request() -> bool:
     global _active_requests, _last_activity
-    with _activity_lock:
+    with _state_lock:
+        if _shutting_down:
+            return False
         _active_requests += 1
         _last_activity = time.time()
+        return True
 
 
 def _leave_request() -> None:
     global _active_requests, _last_activity
-    with _activity_lock:
+    with _state_lock:
         _active_requests = max(0, _active_requests - 1)
         _last_activity = time.time()
 
 
 def _kill_port(port: int) -> None:
-    """Stop whatever is LISTENing on `port`.
+    """Handle an explicit stop or switch on a GUI-selectable port."""
+    with _state_lock:
+        if _shutting_down:
+            raise ValueError("The GUI is shutting down")
+        _stop_launched_child(port)
+        serving_lifecycle.stop(port)
 
-    Delegates to scripts/serving_lifecycle.py so this GUI, `llm stop` and the
-    interactive menu share one implementation. This file used to carry its own
-    copy, which is how it also inherited the /v1/models bug fixed in `_probe`.
-    """
-    serving_lifecycle.stop(port)
+
+def _stop_launched_child(port: int) -> None:
+    """Stop the tracked child while holding _state_lock."""
+    child = _CHILDREN.get(port)
+    if child is not None:
+        serving_lifecycle.stop_child(child)
     _CHILDREN.pop(port, None)
     _PORT_MODEL.pop(port, None)
+
+
+def _current_model(port: int) -> str | None:
+    with _state_lock:
+        child = _CHILDREN.get(port)
+        model = _PORT_MODEL.get(port)
+        if child is not None and model and child.poll() is None:
+            if child.pid in serving_lifecycle.port_pids(port) and child.poll() is None:
+                return model
+    return serving_lifecycle.loaded_model(port)
 
 
 def _probe(port: int) -> tuple[bool, str | None]:
@@ -191,10 +211,10 @@ def _probe(port: int) -> tuple[bool, str | None]:
     to the launcher.
     """
     if serving_lifecycle.reachable(port):
-        return True, _PORT_MODEL.get(port) or serving_lifecycle.loaded_model(port)
+        return True, _current_model(port)
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2):
-            return True, _PORT_MODEL.get(port)
+            return True, _current_model(port)
     except Exception:
         return False, None
 
@@ -222,13 +242,16 @@ def serve_model(selector: str, backend: str, no_mtp: bool = False) -> dict:
     model_path = row.get("path", "")
 
     port = port_for(backend)
-    _kill_port(port)
     cmd = [str(SERVE_SH), selector, "--backend", backend]
     if no_mtp:
         cmd.append("--no-mtp")
-    child = subprocess.Popen(cmd, cwd=str(ROOT))
-    _CHILDREN[port] = child
-    _PORT_MODEL[port] = model_path
+    with _state_lock:
+        if _shutting_down:
+            raise ValueError("The GUI is shutting down")
+        _kill_port(port)
+        child = subprocess.Popen(cmd, cwd=str(ROOT), start_new_session=True)
+        _CHILDREN[port] = child
+        _PORT_MODEL[port] = model_path
     return {"ok": True, "port": port, "pid": child.pid, "backend": backend,
             "selector": selector, "no_mtp": no_mtp, "model_path": model_path}
 
@@ -363,15 +386,18 @@ class Handler(BaseHTTPRequestHandler):
             return body
         # Fall back to the running server's own argument so the chat pane works
         # against a server started from the CLI, not only ones launched here.
-        path = _PORT_MODEL.get(port) or serving_lifecycle.loaded_model(port)
-        if path and not obj.get("model"):
+        if obj.get("model"):
+            return body
+        path = _current_model(port)
+        if path:
             obj["model"] = path
             return json.dumps(obj).encode()
         return body
 
     def _proxy(self, path: str, query: dict) -> None:
         """Stream a chat/completions request through to the target backend."""
-        _enter_request()
+        if not _enter_request():
+            return self._send_json({"error": "The GUI is shutting down"}, 503)
         try:
             self._proxy_inner(path, query)
         finally:
@@ -441,25 +467,36 @@ class GuiServer(ThreadingHTTPServer):
 
 def _unload_all_models() -> None:
     """Kill every inference server this GUI launched (frees the model RAM)."""
-    for port in list(_PORT_MODEL) or [LLAMACPP_PORT, MLX_PORT]:
-        _kill_port(port)
+    global _shutting_down
+    with _state_lock:
+        _shutting_down = True
+        for port in list(_CHILDREN):
+            try:
+                _stop_launched_child(port)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"Unable to stop GUI-launched server on port {port}: {exc}", file=sys.stderr)
 
 
 def _should_shutdown(timeout: int) -> bool:
     """True when nothing is mid-generation and we've been idle past `timeout`."""
-    with _activity_lock:
+    with _state_lock:
         return _active_requests == 0 and (time.time() - _last_activity) >= timeout
 
 
 def _idle_watchdog(server: ThreadingHTTPServer, timeout: int) -> None:
     """Unload the model and shut the GUI down after `timeout`s of no activity."""
+    global _shutting_down
     while True:
         time.sleep(min(15, timeout))
-        if _should_shutdown(timeout):
-            print(f"\nIdle for ~{timeout}s — unloading model and shutting down.")
-            _unload_all_models()
-            server.shutdown()  # unblocks serve_forever() in the main thread
-            return
+        with _state_lock:
+            if _shutting_down:
+                return
+            if not _should_shutdown(timeout):
+                continue
+            _shutting_down = True
+        print(f"\nIdle for ~{timeout}s — unloading model and shutting down.")
+        server.shutdown()  # unblocks serve_forever() in the main thread
+        return
 
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -496,17 +533,18 @@ def main() -> None:
     url = f"http://{args.host}:{args.port}"
     idle_note = f"auto-unload + shutdown after {args.idle_timeout}s idle" if args.idle_timeout > 0 else "idle timeout off"
     print(f"Local LLM GUI → {url}  (Ctrl+C to stop · {idle_note})")
-    if args.idle_timeout > 0:
-        threading.Thread(target=_idle_watchdog, args=(server, args.idle_timeout),
-                         daemon=True).start()
-    if not args.no_open:
-        webbrowser.open(url)
     try:
+        if args.idle_timeout > 0:
+            threading.Thread(target=_idle_watchdog, args=(server, args.idle_timeout),
+                             daemon=True).start()
+        if not args.no_open:
+            webbrowser.open(url)
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down.")
+    finally:
         _unload_all_models()
-        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":

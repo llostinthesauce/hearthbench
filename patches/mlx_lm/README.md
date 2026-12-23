@@ -19,7 +19,7 @@ the model degenerates into verbatim repetition. Captured from a failing pi
 session and replayed against the server: the unmodified request looped (`x12`
 10-gram repeat, `finish=length`); the same request with the field renamed, or
 the unmodified request against the patched server, finished cleanly with
-`tool_calls`. Server-side, so it covers pi, opencode and Mycelium at once.
+`tool_calls`. The patch applies to every client of the server.
 
 ## 02 — server-side penalty defaults
 

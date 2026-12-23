@@ -9,9 +9,20 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from subprocess import TimeoutExpired
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import serve  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolated_gui_state(monkeypatch):
+    monkeypatch.setattr(serve, "_CHILDREN", {})
+    monkeypatch.setattr(serve, "_PORT_MODEL", {})
+    monkeypatch.setattr(serve, "_last_activity", serve.time.time())
+    monkeypatch.setattr(serve, "_shutting_down", False)
 
 
 # --- port routing -----------------------------------------------------------
@@ -89,6 +100,26 @@ def test_model_catalog_has_no_outside_registry_base_models(monkeypatch):
 class _FakeChild:
     pid = 4242
 
+    def __init__(self, returncode=None, *, needs_kill=False):
+        self.returncode = returncode
+        self.needs_kill = needs_kill
+        self.signals = []
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.signals.append("term")
+
+    def kill(self):
+        self.signals.append("kill")
+
+    def wait(self, timeout):
+        if self.needs_kill and self.signals == ["term"]:
+            raise TimeoutExpired("fixture", timeout)
+        self.returncode = 0
+        return self.returncode
+
 
 def _capture_launch(monkeypatch):
     """Stub out resolve / kill / Popen; return a list that records the launch cmd."""
@@ -155,8 +186,21 @@ def _inject(body, port):
 
 def test_inject_pins_launched_path_when_model_absent(monkeypatch):
     monkeypatch.setattr(serve, "_PORT_MODEL", {8085: "/models/gemma-e4b"})
+    child = _FakeChild()
+    serve._CHILDREN[8085] = child
+    monkeypatch.setattr(serve.serving_lifecycle, "port_pids", lambda _p: (child.pid,))
     out = _inject(b'{"messages": [], "stream": true}', 8085)
     assert _json.loads(out)["model"] == "/models/gemma-e4b"
+
+
+@pytest.mark.parametrize("returncode,pids", [(None, (9,)), (0, (_FakeChild.pid,))])
+def test_inject_uses_replacement_listener_model(monkeypatch, returncode, pids):
+    serve._CHILDREN[8085] = _FakeChild(returncode)
+    serve._PORT_MODEL[8085] = "/models/old"
+    monkeypatch.setattr(serve.serving_lifecycle, "port_pids", lambda _p: pids)
+    monkeypatch.setattr(serve.serving_lifecycle, "loaded_model", lambda _p: "/models/replacement")
+
+    assert _json.loads(_inject(b'{"messages": []}', 8085))["model"] == "/models/replacement"
 
 
 def test_inject_does_not_override_explicit_client_model(monkeypatch):
@@ -241,12 +285,62 @@ def test_enter_leave_request_balances_active_count(monkeypatch):
     assert serve._active_requests == 0
 
 
-def test_unload_all_models_kills_tracked_ports(monkeypatch):
-    killed = []
-    monkeypatch.setattr(serve, "_kill_port", lambda p: killed.append(p))
-    monkeypatch.setattr(serve, "_PORT_MODEL", {8085: "/m"})
+def test_unload_without_children_never_stops_external_listener(monkeypatch):
+    monkeypatch.setattr(serve.serving_lifecycle, "stop", lambda _p: pytest.fail("must not stop a port"))
+    serve._PORT_MODEL[8085] = "/models/stale"
+
     serve._unload_all_models()
-    assert killed == [8085]
+
+
+def test_unload_stops_only_live_gui_children_including_before_port_bind(monkeypatch):
+    monkeypatch.setattr(serve.serving_lifecycle, "stop", lambda _p: pytest.fail("must not stop a port"))
+    monkeypatch.setattr(serve.serving_lifecycle, "port_pids", lambda _p: pytest.fail("must not use listener PIDs"))
+    exited = _FakeChild(returncode=0)
+    starting = _FakeChild(needs_kill=True)
+    serve._CHILDREN.update({8080: exited, 8085: starting})
+
+    serve._unload_all_models()
+
+    assert exited.signals == []  # a reused PID or port cannot change this child's identity
+    assert starting.signals == ["term", "kill"]
+    assert starting.returncode == 0
+    assert not serve._CHILDREN
+    assert not serve._enter_request()
+
+
+def test_idle_watchdog_commits_shutdown_before_releasing_the_server_loop(monkeypatch):
+    monkeypatch.setattr(serve, "_last_activity", serve.time.time() - 600)
+    monkeypatch.setattr(serve.time, "sleep", lambda _seconds: None)
+    callbacks = []
+
+    class Server:
+        def shutdown(self):
+            callbacks.append(serve._enter_request())
+
+    serve._idle_watchdog(Server(), 300)
+
+    assert callbacks == [False]
+
+
+def test_ctrl_c_reaps_child_and_closes_server_without_shutting_down_same_thread(monkeypatch):
+    child = _FakeChild()
+    serve._CHILDREN[8085] = child
+    monkeypatch.setattr(sys, "argv", ["serve.py", "--idle-timeout", "0", "--no-open"])
+    closed = []
+
+    class Server:
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(serve, "GuiServer", lambda *_args: Server())
+
+    serve.main()
+
+    assert child.signals == ["term"]
+    assert closed == [True]
 
 
 if __name__ == "__main__":
@@ -255,8 +349,7 @@ if __name__ == "__main__":
 
 
 def test_status_reports_only_the_serving_ports(monkeypatch):
-    """:8000 is Mycelium's backend now. Reporting it as an always-on oMLX
-    server showed another app's process as one of ours."""
+    """The GUI should report only the two model-server ports it manages."""
     monkeypatch.setattr(serve, "_probe", lambda _port: (False, None))
     assert [row["port"] for row in serve.status()] == [8080, 8085]
 

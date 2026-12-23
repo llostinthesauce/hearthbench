@@ -124,10 +124,9 @@ to catch a wrong path or a bad engine choice.
 
 ## Engine routing
 
-The interpreter that runs these servers is this repository's `.venv`, and it is
-the only one on the machine that serves models — Mycelium and any other consumer
-borrow it rather than resolving their own. `docs/SERVING.md` covers that
-contract; adding a model does not change it.
+The launcher runs these servers with this repository's `.venv`. Client
+applications can use the same launcher to pick up its runtime and patches.
+See `docs/SERVING.md` for the launch options.
 
 `serve_local.sh` picks the engine from the file type and the registry:
 

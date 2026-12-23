@@ -23,22 +23,19 @@ hearthbench/                <-- the one core place
 └── llm.py                  the commands you type
 ```
 
-Three things borrow from it:
+Clients can connect to a running server or launch a specific model.
 
 | Who | How it borrows | Cares which model is loaded? |
 | --- | --- | --- |
 | opencode | points at `127.0.0.1:8080` / `:8085` | No — uses whatever is loaded |
 | pi | same, via `configs/harnesses/pi.models.json` | No |
-| Mycelium | its `scripts/serve_mlx.sh` calls `serve_local.sh` | Yes — it picks a model |
+| On-demand client | calls `scripts/serve_local.sh` with a model selector | Yes |
 
 The opencode/pi pattern is the good one: they aim at a **port**, not a model. You
 change what is loaded and they follow, with no config edit.
 
-Mycelium is different because it starts its own server on demand. Its
-`serve_mlx.sh` is a shim: it passes the chosen model, `--thinking off`, and `--fatal-worker`
-(with `--ctx` only when explicitly configured) to this folder's launcher and does
-nothing else. Until 2026-09-21 it was a full second implementation on a
-different Python with a different MLX version — see §6 for why that mattered.
+An on-demand client can pass the chosen model and `--fatal-worker` to the same
+launcher. Pass `--ctx` only when the caller has configured a context override.
 
 **Nothing here is "global."** The only machine-level pieces are three one-line
 wrappers in `~/.local/bin` (`llm`, `local-ai`, `llama-serve`) and Homebrew's
@@ -49,10 +46,9 @@ launcher refuses paths outside it.
 
 | Port | What | Started by |
 | --- | --- | --- |
-| 8080 | llama.cpp (GGUF files) | you, or Mycelium |
-| 8085 | MLX (model directories) | you, or Mycelium |
+| 8080 | llama.cpp (GGUF files) | the launcher |
+| 8085 | MLX (model directories) | the launcher |
 | 1234 | LM Studio | the LM Studio app — not ours, `stop --all` leaves it alone |
-| 8000 | Mycelium's own backend | the Mycelium app |
 
 ---
 
@@ -139,7 +135,6 @@ that evidence remains relevant, but it is not a universal model limit. Model
 policy keeps declared context separate from recommended and verified workloads.
 It does not silently apply RoPE/YaRN extensions beyond native context.
 
-Mycelium borrows this metadata and preserves explicit user context overrides.
 Existing externally generated pi/opencode settings may retain their own 64K
 client budgets; this pass does not rewrite those machine configurations.
 
@@ -290,10 +285,8 @@ re-derives from scratch each turn, and eventually just repeats itself. One
 field renamed was the entire difference between a looping session and a clean
 one.
 
-**This is why the two stacks mattered.** Until 2026-09-21 this folder's `.venv`
-had two of the four fixes and Homebrew's Python had all four. `serve_local.sh`
-used the venv; Mycelium used Homebrew. Whichever one started your server decided
-which bugs you got. Both now use this folder's `.venv`.
+In September 2026, the repository interpreter and Homebrew Python carried
+different sets of patches. Using one launcher makes the applied fixes consistent.
 
 **Any reinstall of mlx-lm silently reverts all four** — `pip install -U mlx-lm`,
 `uv sync --reinstall`, or a version bump. Nothing prevents that.
@@ -309,8 +302,8 @@ version bump) it writes nothing and names the patch to port by hand.
 
 `serve_local.sh` checks the same markers before every `mlx_lm` launch and
 **refuses to start a server that lost a fix**, printing the same command —
-consumers such as Mycelium never see doctor output, so the refusal is what
-makes a silent revert visible. `--allow-unpatched` serves anyway, for measuring
+applications that start the launcher can report that error directly.
+`--allow-unpatched` serves anyway, for measuring
 upstream on purpose. The launcher also never falls back to a `python3` or
 `mlx_lm.server` found on `PATH`; without the core `.venv` it stops with an
 error instead.
@@ -318,9 +311,8 @@ error instead.
 One fix was deliberately *dropped*: MLX 0.32.0 compiled its sampler with the
 random state captured on the import thread, and since that state is
 thread-local the server's generation thread drew the same value every time —
-every temperature > 0 request decoded identically. Mycelium carried a
-workaround. Re-measured on 0.32.2 on 2026-09-21 and found absent: five
-identical temperature-0.7 requests returned four distinct completions. After
+every temperature > 0 request decoded identically. On 2026-09-21, five
+identical temperature-0.7 requests on 0.32.2 returned four distinct completions. After
 any MLX upgrade, re-check that repeated requests differ before trusting output.
 
 An older edit was *removed* on 2026-09-22: a `_safe_logprob()` wrapper added
@@ -392,4 +384,4 @@ comparisons.
 
 ### October 5 policy follow-up
 
-Native context is now the default; `llm models inspect MODEL` exposes exact resolved metadata and source recipes. The VLM wrapper supplies omitted sampler fields, and patch 04 preserves explicit zero penalties. Mycelium now borrows this metadata rather than enforcing a universal context cap.
+Native context is now the default. `llm models inspect MODEL` exposes resolved metadata and source recipes. The VLM wrapper supplies omitted sampler fields, and patch 04 preserves explicit zero penalties.
