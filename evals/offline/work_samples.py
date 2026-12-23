@@ -309,7 +309,8 @@ def _failed_flush(rng: random.Random) -> WorkSample:
                     r"\b(?:clear\w*|keep\w*|retain\w*)\b[^.!?\n]{0,45}"
                     r"\b(?:after|until|only once|only if|when|once)\b[^.!?\n]{0,35}\b(?:success\w*|writ\w*|returns?)\b"
                     r"|\b(?:write|save)\b[^.!?\n]{0,25}\b(?:first|then|before)\b[^.!?\n]{0,30}\bclear\w*\b"
-                    r"|\bwrite\(batch\)\s+(?:#[^\n]*\s+)*\+?\s*pending\.clear\(\)"
+                    # Whole comment lines may come between. Each can match only one way, so a long run of # stays quick.
+                    r"|\bwrite\(batch\)\s+(?:#[^\n]*\n\s*)*(?:#[^\n]*\s)?(?:\+\s*)?pending\.clear\(\)"
                 ),
                 _has(
                     r"\b(?:restor\w*|requeue\w*|keep\w*|retain\w*)\b[^.!?\n]{0,45}"

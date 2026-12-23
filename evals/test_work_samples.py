@@ -3,8 +3,11 @@
 import csv
 import json
 import re
+import subprocess
+import sys
 from collections import Counter
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
@@ -299,3 +302,11 @@ def test_calling_the_broken_code_correct_earns_nothing_for_finding_the_bug():
     fine = _graded("code_zero_override", f"0 is falsy, so it returns the default, {default}, and allows a batch of 1. "
                                          "The current code is correct for missing keys.")
     assert all(fine[check] for check in found)
+
+
+def test_a_reply_stuck_repeating_itself_is_graded_quickly():
+    # In its own process, so a slow pattern fails here instead of hanging the suite.
+    code = ("from evals.offline.work_samples import build_cases\n"
+            "for text in ('write(batch) ' + '# ' * 5000, 'write(batch) # a ' * 500, 'rows: ' + '1 + ' * 3000):\n"
+            "    [case.grade(text) for case in build_cases(12)]\n")
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1], check=True, timeout=30)

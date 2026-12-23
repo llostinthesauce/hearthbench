@@ -62,7 +62,10 @@ PARTS = (
 # Grading code this version has used. A test fails when the current code isn't the last
 # one here. If the change can't alter any grade, add its hash. If it can, start a new
 # version instead.
-GRADERS = ("a9c41fc30f4815e24f2585e49084febd61e076921a294d4179d44ec9a765888d",)
+GRADERS = (
+    "a9c41fc30f4815e24f2585e49084febd61e076921a294d4179d44ec9a765888d",
+    "f8d4698e373904a9abd9414dd352ad460f839bdaf2bcf34b54dc2741034463ab",  # one pattern made faster, matching the same text
+)
 
 HARD_AGENTS = ("agent_recover", "agent_scope_discipline", "agent_multi_file_synthesis", "agent_doc_provenance")
 # The rest of the agent suite, so no task counts twice.
