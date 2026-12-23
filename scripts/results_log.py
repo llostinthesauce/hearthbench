@@ -91,6 +91,7 @@ RUNTIMES = {
     "MLX_API": ("mlx_lm", True),
     "MLX_VLM_API": ("mlx_vlm", True),
 }
+BACKENDS = {"omlx", "mlx", "llamacpp"}  # label prefixes that name a server, not a publisher
 REAL_COUNTS = {"openai_usage", "mlx_native", "llama_bench_native"}
 MIN_SPEED_TOKENS = 512
 
@@ -127,6 +128,16 @@ def bare_name(label: str) -> str:
     return str(label).rstrip("/").split("/")[-1]
 
 
+def from_listed_repo(name: str, parents: list[str], repos: list[str]) -> bool:
+    """Whether the folders in a label fit a listed repository. A bare name or backend prefix has none to check."""
+    if not parents or parents[-1] in BACKENDS:
+        return True
+    if name.endswith(".gguf"):  # owner/repo/file.gguf
+        folders = parents[-2:]
+        return any(repo.split("/")[-len(folders):] == folders for repo in repos)
+    return f"{parents[-1]}/{name}" in repos  # an MLX build is the repository folder itself
+
+
 class Catalog:
     """Exact lookup. An unknown name returns None unless `everything` is set."""
 
@@ -147,9 +158,8 @@ class Catalog:
         name = bare_name(label)
         found = self.by_name.get(name)
         parents = str(label).rstrip("/").split("/")[:-1]
-        if found and found.listed and name.endswith(".gguf") and len(parents) >= 2 \
-                and "/".join(parents[-2:]) not in found.repos:
-            found = None  # the right file name from someone else's repository
+        if found and found.listed and not from_listed_repo(name, parents, found.repos):
+            found = None  # the right name from someone else's repository
         if not found and self.everything:
             found = self.by_name[name] = Build(name, name, "not listed", [], "", None, listed=False)
             self.builds.append(found)
@@ -169,7 +179,7 @@ def claimed_locally(catalog: Catalog, path: Path = LOCAL_CATALOG) -> list[str]:
     families = json.loads(path.read_text()).get("model_families", [])
     patterns = [p for f in families for kind in ("gguf_patterns", "mlx_patterns") for p in f.get(kind, [])]
     names = {f"{repo}/{b.file}" for b in catalog.builds if b.listed for repo in b.repos}
-    return sorted(name for name in names if any(re.search(p, name) for p in patterns))
+    return sorted(name for name in names if any(re.search(p, name, re.IGNORECASE) for p in patterns))
 
 
 def page_problems(text: str, catalog: Catalog) -> list[str]:

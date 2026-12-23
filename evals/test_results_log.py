@@ -124,6 +124,18 @@ def test_the_right_file_name_from_another_repository_is_refused(catalog):
     assert catalog.find("llamacpp/" + LISTED)
     assert catalog.find("models/someone/Pinecone-GGUF/" + LISTED) is None
 
+@pytest.mark.parametrize("label", [
+    f"someone/{OTHER}", f"models/someone/{OTHER}", f"/models/maker/someone/{OTHER}", "someone/fixture20",
+    f"someone/{LISTED}", f"Other-9B-GGUF/{LISTED}"])
+def test_a_listed_name_in_another_publishers_folder_is_refused(catalog, label):
+    assert catalog.find(label) is None
+
+
+@pytest.mark.parametrize("label", [
+    f"maker/{OTHER}", f"/models/maker/{OTHER}", f"omlx/{OTHER}", f"/models/mlx/{OTHER}", "omlx/fixture20"])
+def test_an_mlx_build_is_found_under_its_own_publisher_or_a_backend_prefix(catalog, label):
+    assert catalog.find(label).file == OTHER
+
 
 @pytest.mark.parametrize("text", [
     "| Model | Build | Score |\n|---|---|---:|\n| Pinecone 9B | GGUF Q4_K_M | 1 |",
@@ -167,6 +179,13 @@ def test_a_build_claimed_by_the_local_catalog_is_reported(tmp_path, catalog):
     local.write_text(json.dumps({"model_families": [{"gguf_patterns": ["Fixture-9B.*\\.gguf$"], "mlx_patterns": []}]}))
     assert log.claimed_locally(catalog, local) == [f"maker/Fixture-9B-GGUF/{LISTED}"]
     assert log.claimed_locally(catalog, tmp_path / "missing.json") == []
+
+
+def test_the_local_catalog_is_matched_whatever_the_case(tmp_path, catalog):
+    # Model discovery ignores case, so a lower-case pattern has to count here too.
+    local = tmp_path / "local.json"
+    local.write_text(json.dumps({"model_families": [{"mlx_patterns": ["fixture-20b"]}]}))
+    assert log.claimed_locally(catalog, local) == [f"maker/{OTHER}/{OTHER}"]
 
 
 def test_the_full_local_page_is_refused_where_git_would_publish_it(tmp_path):
