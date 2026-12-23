@@ -4,19 +4,53 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 
 `llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.
 
+## Hearthbench score v1
+
+| Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
+
+100 means full marks on 174 fixed tasks: everyday work 25%, hard problems 25%, tools and agents 20%, challenge questions 15%, basics 15%. The ± is a rough 95% range that comes from having so few tasks, so treat scores whose ranges overlap as a tie. Speed doesn't count towards the score. [How it works](SCORE.md).
+
+How each run went. A reply cut off by the 32,768-token limit counts as wrong, and so does a request the server refuses twice. "Wrong format" counts right answers that kept their credit despite missing the requested format.
+
+| Model | Build | Runtime | Thinking | Context | Tested | Score | Cut off | Refused | Wrong format | Median task | Tokens written | Output tok/s | First token |
+|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gemma 4 E4B | MLX 4-bit | mlx_vlm 0.8.4 | on | 64K | Dec 23, 2026 | 62 ± 8 | 0 | 0 | 23 | 14.7 s | 222,278 | 41.2 | 0.36 s |
+
+Every part, with its weight:
+
+| Part | Weight | Gemma 4 E4B, MLX 4-bit |
+|---|---:|---:|
+| Everyday work | 25 | 72% |
+| Hard problems | 25 | 5/15 |
+| Agent tasks | 7 | 3/8 |
+| Tool workflows | 5 | 5/5 |
+| Tool calls | 3 | 20/23 |
+| Same questions, no tools | 3 | 4/5 |
+| Call format | 2 | 3/3 |
+| Challenge questions | 15 | 9/18 |
+| Reasoning | 3 | 13/14 |
+| Grounding | 3 | 10/12 |
+| Long context | 3 | 5/6 |
+| Instructions | 2 | 11/12 |
+| Find a fact | 2 | 15/15 |
+| Same answer twice | 2 | 4/4 |
+
 ## Recent models
+
+These runs came before the score, so none of them count towards it.
 
 | Model | Everyday work | Hard problems | Challenge questions | Output tok/s | First answer | Weights | Tested |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| NemoChonk Nano 95B A7B Preview, MLX oQ3e with MTP | 89% | 12/15 | 5/6 | 49 | 148 s | 50 GB | Dec 19, 2026 |
-| Muse Glimmer 1.5 30B, MLX 4-bit | 88% | 14/15 | 17/18 | 18 | 183 s | 20 GB | Dec 19, 2026 |
-| Qwen4 35B A3B, MLX oQ6e with MTP | 85% | 11/15 | 14/18 | 71 | 57 s | 49 GB | Dec 19, 2026 |
-| Qwen3.8 27B, GGUF Q5_K_M | 83% | not run | 8/11 | 12 | 113 s | 21 GB | Dec 19, 2026 |
+| Muse Glimmer 1.5 30B, MLX 4-bit | 100% | 14/15 | 17/18 | 18 | 183 s | 20 GB | Dec 19, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | 98% | 11/15 | 14/18 | 71 | 57 s | 49 GB | Dec 19, 2026 |
+| NemoChonk Nano 95B A7B Preview, MLX oQ3e with MTP | 96% | 12/15 | 5/6 | 49 | 148 s | 50 GB | Dec 19, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | 95% | not run | 8/11 | 12 | 113 s | 21 GB | Dec 19, 2026 |
 
 - **Everyday work** is a score over 15 tasks. **Hard problems** and **challenge questions** are counts of right answers, and the challenge total depends on how many rounds a model has done.
 - **Output tok/s** and **first answer** come from one long reply to a 1,000-token prompt with reasoning at its highest setting. First answer is the wait while the model reasons.
-- Qwen4 35B A3B scored 85% and 88% on two runs of the same everyday tasks, so treat gaps of a few points as ties.
-- There is no single overall score yet.
+- Qwen4 35B A3B scored 97% and 98% on two runs of the same everyday tasks, so treat gaps of a few points as ties.
 
 ## Reading the tables
 
@@ -34,38 +68,38 @@ Fifteen tasks in six equally weighted groups: code review, reconciling data, jud
 
 | Model | Build | Runtime | Thinking | Tested | Finished | Score | All checks | Median task | Total time |
 |---|---|---|---|---|---:|---:|---:|---:|---:|
-| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | oMLX 0.8.7 | High | Dec 18, 2026 | 15/15 | 88.8% | 11/15 | 13.5 s | 4m 40s |
-| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.7 | XHigh | Dec 18, 2026 | 15/15 | 88.2% | 9/15 | 11.0 s | 4m 07s |
-| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | oMLX 0.8.7 | Max | Dec 19, 2026 | 15/15 | 89.2% | 11/15 | 23.9 s | 8m 49s |
-| Muse Glimmer 1.5 30B | MLX 4-bit | oMLX 0.8.7 | XHigh | Dec 19, 2026 | 15/15 | 87.5% | 11/15 | 88.0 s | 24m 11s |
-| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.7 | XHigh | Dec 19, 2026 | 15/15 | 85.4% | 8/15 | 12.6 s | 3m 52s |
-| Qwen3.8 27B | GGUF Q5_K_M | llama.cpp 1.1.1 | XHigh | Dec 19, 2026 | 15/15 | 83.3% | 7/15 | 64.1 s | 34m 53s |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | oMLX 0.8.7 | High | Dec 18, 2026 | 15/15 | 100.0% | 15/15 | 13.5 s | 4m 40s |
+| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.7 | XHigh | Dec 18, 2026 | 15/15 | 97.3% | 12/15 | 11.0 s | 4m 07s |
+| Muse Glimmer 1.5 30B | MLX 4-bit | oMLX 0.8.7 | XHigh | Dec 19, 2026 | 15/15 | 100.0% | 15/15 | 88.0 s | 24m 11s |
+| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.7 | XHigh | Dec 19, 2026 | 15/15 | 98.3% | 11/15 | 12.6 s | 3m 52s |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | oMLX 0.8.7 | Max | Dec 19, 2026 | 15/15 | 96.2% | 13/15 | 23.9 s | 8m 49s |
+| Qwen3.8 27B | GGUF Q5_K_M | llama.cpp 1.1.1 | XHigh | Dec 19, 2026 | 15/15 | 94.6% | 10/15 | 64.1 s | 34m 53s |
 | Qwen3.8 27B | GGUF Q5_K_M | llama.cpp 1.1.1 | server default | Dec 19, 2026 | 9/15 | partial | — | — | — |
 
 By group, using each build's latest run. The last column is the gap to the top score with a 95% range from resampling the tasks. A range that includes zero means the gap could be chance.
 
 | Model | Build | Code review | Data | Evidence | Changing requirements | Tool workflows | Pi projects | Gap in points |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 70% | 100% | 88% | 88% | 100% | 90% | — |
-| Muse Glimmer 1.5 30B | MLX 4-bit | 50% | 100% | 88% | 88% | 100% | 100% | -1.7 (-7.5 to +4.2) |
-| Qwen4 35B A3B | MLX oQ6e with MTP | 50% | 75% | 100% | 88% | 100% | 100% | -3.8 (-12.1 to +4.6) |
-| Qwen3.8 27B | GGUF Q5_K_M | 70% | 100% | 50% | 100% | 80% | 100% | -5.8 (-17.5 to +5.8) |
+| Muse Glimmer 1.5 30B | MLX 4-bit | 100% | 100% | 100% | 100% | 100% | 100% | — |
+| Qwen4 35B A3B | MLX oQ6e with MTP | 90% | 100% | 100% | 100% | 100% | 100% | -1.7 (-3.3 to +0.0) |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 100% | 100% | 88% | 100% | 100% | 90% | -3.8 (-7.5 to +0.0) |
+| Qwen3.8 27B | GGUF Q5_K_M | 100% | 100% | 88% | 100% | 80% | 100% | -5.4 (-12.1 to +0.0) |
 
 ### Dec 11, 2026, seed 20261212, earlier version of the tasks
 
 | Model | Build | Runtime | Thinking | Tested | Finished | Score | All checks | Median task | Total time |
 |---|---|---|---|---|---:|---:|---:|---:|---:|
-| Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp 1.1.1 | XHigh | Dec 11, 2026 | 15/15 | 89.2% | 7/15 | 13.0 s | 4m 51s |
-| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.5 | XHigh | Dec 11, 2026 | 15/15 | 77.5% | 6/15 | 11.0 s | 3m 31s |
+| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.5 | XHigh | Dec 11, 2026 | 15/15 | 98.3% | 11/15 | 11.0 s | 3m 31s |
+| Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp 1.1.1 | XHigh | Dec 11, 2026 | 15/15 | 98.3% | 11/15 | 13.0 s | 4m 51s |
 
 ### Dec 11, 2026, seed 20261213
 
 | Model | Build | Runtime | Thinking | Tested | Finished | Score | All checks | Median task | Total time |
 |---|---|---|---|---|---:|---:|---:|---:|---:|
-| Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp 1.1.1 | XHigh | Dec 11, 2026 | 15/15 | 93.3% | 11/15 | 14.5 s | 4m 58s |
-| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.5 | XHigh | Dec 11, 2026 | 15/15 | 79.2% | 4/15 | 9.5 s | 3m 17s |
+| Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp 1.1.1 | XHigh | Dec 11, 2026 | 15/15 | 100.0% | 12/15 | 14.5 s | 4m 58s |
+| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.5 | XHigh | Dec 11, 2026 | 15/15 | 95.0% | 10/15 | 9.5 s | 3m 17s |
 
-The grader looks for specific statements in prose, so it can miss a correct answer that is worded differently. Another AI model reread both December 11 rounds against the same checks, knowing which model wrote what, and the four scores rose by 7 to 19 points. The tables show the automatic scores.
+The grader looks for specific statements in prose, so it can miss a correct answer that is worded differently. This page grades the saved answers again with the current checks, so a score here can differ from the one printed when the run finished. I corrected the checks on December 23, after finding they had failed many right answers. As a test, I compared them with a review of the December 11 answers that another AI model did at the time. The old checks agreed with it on 108 of 136 verdicts and the corrected ones on 134.
 
 ## Challenge questions
 
@@ -91,7 +125,7 @@ These are small samples of public sets, not official leaderboard scores. Compare
 
 ## Hard problems
 
-One pass over 15 problems with checkable answers: four agent tasks in a simulated repository, three finite state machines, four counting or probability questions and four logic puzzles. The puzzles were written for this set and their answers were worked out by enumeration. The problems aren't in the repo yet, so you can't rerun this one.
+One pass over 15 problems with checkable answers: four agent tasks in a simulated repository, three finite state machines, four counting or probability questions and four logic puzzles. The puzzles were written for this set and their answers were worked out by enumeration. The same 15 are now part of the [Hearthbench score](SCORE.md).
 
 | Model | Build | Thinking | Tested | Solved | Repository tasks | State machines | Counting and probability | Logic and wording | Cut off | Median task | Total time |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -264,7 +298,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Gemma 4 31B | GGUF Q6_K | 25.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-31b-it-GGUF) | May 6, 2026 | May 6, 2026 |
 | Gemma 4 31B | MLX 4-bit | 18.4 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-31B-it-MLX-4bit) | Jun 5, 2026 | Jun 13, 2026 |
 | Gemma 4 31B base | MLX 4-bit | 18.4 GB | [mlx-community](https://huggingface.co/mlx-community/gemma-4-31b-4bit) | May 6, 2026 | May 8, 2026 |
-| Gemma 4 E4B | MLX 4-bit | 6.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-E4B-it-MLX-4bit) | Jun 5, 2026 | Nov 13, 2026 |
+| Gemma 4 E4B | MLX 4-bit | 6.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-E4B-it-MLX-4bit) | Jun 5, 2026 | Dec 23, 2026 |
 | Granite 4.0 H Tiny | GGUF Q4_K_M | 4.2 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | Apr 27, 2026 | May 8, 2026 |
 | Granite 4.0 H Tiny | GGUF Q6_K | 5.7 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | May 6, 2026 | May 6, 2026 |
 | Granite 4.0 H Tiny | MLX 4-bit | 3.9 GB | [mlx-community](https://huggingface.co/mlx-community/granite-4.0-h-tiny-4bit) | May 6, 2026 | May 8, 2026 |

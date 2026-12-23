@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -210,10 +211,11 @@ def test_the_committed_page_and_readme_only_name_listed_builds():
     assert log.claimed_locally(catalog) == []
 
 
-def test_the_readme_table_is_the_one_on_the_results_page():
-    rows = [line for line in committed_block().splitlines() if line.startswith("|")]
-    assert len(rows) > 2
-    assert "\n".join(rows) in (ROOT / "docs" / "RESULTS.md").read_text()
+def test_the_readme_tables_are_the_ones_on_the_results_page():
+    readme, page = log.README.read_text(), log.PAGE.read_text()
+    block = readme[readme.index(log.START) + len(log.START): readme.index(log.END)]
+    tables = [part for part in block.strip().split("\n\n") if part.startswith("|")]
+    assert tables and all(table in page for table in tables)
 
 
 # -- counting ----------------------------------------------------------------
@@ -294,9 +296,99 @@ def test_a_copied_speed_file_is_counted_once(tmp_path, catalog):
     assert len(log.Store(tmp_path, catalog).speed) == 1
 
 
+# -- the score ---------------------------------------------------------------
+
+
+def score_run(root, folder, model, share=1.0, drop=0, **changes):
+    path = root / folder
+    path.mkdir(parents=True)
+    rows = []
+    for part in log.hearth_score.PARTS:
+        for i in range(part.tasks):
+            good = i < share * part.tasks
+            rows.append(dict(part=part.name, id=f"{part.name}_{i // 2}_r{i % 2}", trial=0, category=part.name,
+                             status="ok", credit=float(good), exact=good, answer="same" if good or i % 2 == 0 else "no",
+                             seconds=30.0, generated=100, prompt_tokens=10))
+    (path / "run-1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows[: len(rows) - drop]))
+    (path / "manifest.json").write_text(json.dumps({**dict(
+        suite="score-v1", quick=False, model="mlx/" + model, effort="enabled", runtime="mlx_vlm 1.0", path="run-1.jsonl",
+        context=65536,
+        tasks_sha256=log.hearth_score.tasks_sha(), graders_sha256=log.hearth_score.GRADERS[-1],
+        speed=dict(output_tokens_per_second=44.4, time_to_first_token_s=0.5),
+        sessions=[dict(started=f"{folder[-8:-4]}-{folder[-4:-2]}-{folder[-2:]}T10:00:00")]), **changes}))
+
+
+def test_a_finished_score_leads_the_page_and_the_readme(tmp_path, catalog):
+    score_run(tmp_path, "score_20260701", OTHER)
+    managed(tmp_path, "work-20260601", "llamacpp/" + LISTED, work_rows())
+    store = log.Store(tmp_path, catalog)
+    page, block = log.render(store), log.readme_block(store)
+    row = "| Fixture 20B, MLX 4-bit | **100 ± "
+    assert row in page and row in block and "1 h 27 min" in block
+    assert page.index("## Hearthbench score v1") < page.index("## Recent models")
+    assert "| Fixture 20B | MLX 4-bit | mlx_vlm 1.0 | on | 64K | Jul 1, 2026 |" in page
+    assert log.page_problems(page, catalog) == []
+
+
+def test_an_unfinished_score_run_shows_how_far_it_got(tmp_path, catalog):
+    score_run(tmp_path, "score_20260701", OTHER, drop=4)
+    store = log.Store(tmp_path, catalog)
+    assert "No model has finished a score run yet." in log.score_glance(store)
+    assert "partial (170/174)" in "\n".join(log.score_section(store))
+
+
+def test_the_latest_finished_run_wins_even_if_it_scored_lower(tmp_path, catalog):
+    score_run(tmp_path, "score_20260701", OTHER, share=1.0)
+    score_run(tmp_path, "score_20260801", OTHER, share=0.0)
+    score_run(tmp_path, "score_20260901", OTHER, drop=1)
+    (run,) = log.best_known(log.Store(tmp_path, catalog))
+    assert run["date"] == "2026-08-01" and run["score"] == 0
+
+
+@pytest.mark.parametrize("changes", [dict(quick=True), dict(tasks_sha256="0"), dict(graders_sha256="0"),
+                                     dict(suite="score-v0", tasks_sha256="0")])
+def test_quick_checks_and_other_versions_are_never_shown(tmp_path, catalog, changes):
+    score_run(tmp_path, "score_20260701", OTHER, **changes)
+    assert log.Store(tmp_path, catalog).scores == []
+
+
+def test_an_unlisted_model_with_a_score_stays_off_the_page(tmp_path, catalog):
+    score_run(tmp_path, "score_20260701", "Pinecone-20B-4bit")
+    store = log.Store(tmp_path, catalog)
+    assert "Pinecone" not in "\n".join(log.score_section(store)) and store.skipped == {"Pinecone-20B-4bit": 1}
+    assert log.page_problems("| Part | Weight | Pinecone 20B, MLX 4-bit |\n|---|---:|---:|\n", catalog)
+
+
+def test_the_guide_lists_the_real_weights():
+    guide = (ROOT / "docs" / "SCORE.md").read_text()
+    for part in log.hearth_score.PARTS:
+        assert any(line.startswith(f"| {part.title}") and line.endswith(f"| {part.tasks} | {part.weight:g} |")
+                   for line in guide.splitlines()), part.title
+    assert f"set of {sum(part.tasks for part in log.hearth_score.PARTS)} tasks" in guide
+
+
 def test_the_run_date_comes_from_the_nearest_dated_name(tmp_path):
     path = tmp_path / "suite-2026-12-03" / "work_20261219_101500_ab" / "manifest.json"
     path.parent.mkdir(parents=True)
     path.touch()
     assert log.run_date(path) == "2026-12-19"
     assert log.run_date(tmp_path / "suite-2026-12-03" / "x.jsonl") == "2026-12-03"
+
+
+def test_saved_everyday_answers_are_graded_with_the_current_checks(catalog, tmp_path):
+    from evals.offline.work_samples import build_cases
+
+    sample = next(case for case in build_cases(7) if case.case_id == "data_weighted_metric")
+    rows = work_rows()
+    old = {**task(sample.case_id, sample.category, 0.0), "prompt": sample.prompt, "rubric": sample.rubric,
+           "checks": dict.fromkeys(sample.rubric, False), "answer": "I couldn't work this out."}
+    opened, delivered = re.findall(r"(\d+) (?:opened|delivered)", " ".join(sample.rubric.values()))
+    right = {**old, "answer": f"Opened: {opened}. Delivered: {delivered}."}
+    managed(tmp_path / "results", "work-20260701", "omlx/" + LISTED, [*rows, old])
+    managed(tmp_path / "results", "work-20260702", "omlx/" + LISTED, [*rows, right])
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*.jsonl")}
+    graded = {run["date"]: run["rows"][-1]["score"] for run in log.Store(tmp_path / "results", catalog).work}
+    assert graded == {"2026-07-01": 0.0, "2026-07-02": 0.5}
+    # A task whose wording has changed keeps the grade it was given, and no file is touched.
+    assert log.work_report.regrade({**right, "prompt": "An earlier wording."})["score"] == 0.0
+    assert before == {path: path.read_bytes() for path in tmp_path.rglob("*.jsonl")}

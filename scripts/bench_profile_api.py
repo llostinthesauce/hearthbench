@@ -88,7 +88,7 @@ def build_prompt(encoding, target: int, minimum_output: int, *, seed: int, nonce
 
 def measure_request(url: str, model: str, prompt: str, max_tokens: int, encoding,
                     *, headers: dict, temperature: float, timeout: float,
-                    no_thinking: bool = False) -> dict:
+                    no_thinking: bool = False, thinking: bool = False) -> dict:
     started = time.perf_counter()
     first = answer = None
     content: list[str] = []
@@ -102,6 +102,8 @@ def measure_request(url: str, model: str, prompt: str, max_tokens: int, encoding
     reasoning_fields = model_policy.required_reasoning_fields(model)
     if no_thinking and not reasoning_fields:
         reasoning_fields = {"chat_template_kwargs": {"enable_thinking": False}}
+    elif thinking and not reasoning_fields:
+        reasoning_fields = {"enable_thinking": True, "chat_template_kwargs": {"enable_thinking": True}}
     try:
         with local_request(
             "POST", f"{url.rstrip('/')}/chat/completions", headers=headers,

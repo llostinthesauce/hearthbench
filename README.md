@@ -11,6 +11,7 @@ It was built and measured on a single M5 Pro MacBook Pro with 64 GB of memory. O
 - **Repairs `mlx_lm`.** The MLX text server needs four fixes that aren't upstream. They're kept as [patches](patches/mlx_lm/README.md), and the launcher refuses to start `mlx_lm` if one is missing.
 - **Tests behavior.** Evals cover tool calling, multi-step agent tasks, reasoning, grounding, long context, instruction following and determinism. Everything is scored by code; no eval uses another model as the judge.
 - **Runs everyday tasks.** `llm bench work` gives one or two models the same 15 seeded tasks, such as code review and reconciling data. It can also produce a blind side-by-side review sheet.
+- **Gives one score.** `llm bench score` runs a model through 174 fixed tasks and scores it out of 100. [How the score works](docs/SCORE.md).
 - **Keeps a results log.** `llm results` rebuilds [one page](docs/RESULTS.md) from every stored run.
 - **Reports gaps.** An unfinished run is marked `exhaustive: false`. An eval that aborted counts as missing, not as zero.
 
@@ -72,6 +73,8 @@ llm bench                                         # interactive menu
 llm bench work --model qwen4 --compare qwen27     # 15 everyday tasks, two models
 llm bench challenge --fetch --dry-run             # download a small public question set
 llm bench challenge --model qwen27                # run it
+llm bench score --model gemma4e4b --quick         # check the setup for a score run
+llm bench score --model gemma4e4b                 # all 174 tasks, one score out of 100
 ```
 
 Two of the 15 everyday tasks run the Pi coding agent, so they need it installed. Without `--model`, `work` uses the configured oMLX model and stops if there isn't one. Results go to `results/`, which Git ignores, and `llm results` adds them to the results page. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) explains the scoring and which numbers can be compared.
@@ -108,31 +111,40 @@ Reinstalling `mlx-lm` silently removes all four. `llm doctor` names any that are
 
 ## Results
 
-These are the models I tested most recently, each at its highest reasoning setting. **[See every result](docs/RESULTS.md)** for the other builds, the conditions and where each file came from.
+The Hearthbench score is out of 100, where 100 means full marks on 174 fixed tasks. [Here's what counts and how](docs/SCORE.md). **[See every result](docs/RESULTS.md)** for the other builds, the conditions and where each file came from.
 
 <!-- results:start -->
 
+| Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
+
+The older runs below used only some of those tasks, so they don't have a score:
+
 | Model | Everyday work | Hard problems | Challenge questions | Output tok/s | First answer | Weights | Tested |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| NemoChonk Nano 95B A7B Preview, MLX oQ3e with MTP | 89% | 12/15 | 5/6 | 49 | 148 s | 50 GB | Dec 19, 2026 |
-| Muse Glimmer 1.5 30B, MLX 4-bit | 88% | 14/15 | 17/18 | 18 | 183 s | 20 GB | Dec 19, 2026 |
-| Qwen4 35B A3B, MLX oQ6e with MTP | 85% | 11/15 | 14/18 | 71 | 57 s | 49 GB | Dec 19, 2026 |
-| Qwen3.8 27B, GGUF Q5_K_M | 83% | not run | 8/11 | 12 | 113 s | 21 GB | Dec 19, 2026 |
+| Muse Glimmer 1.5 30B, MLX 4-bit | 100% | 14/15 | 17/18 | 18 | 183 s | 20 GB | Dec 19, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | 98% | 11/15 | 14/18 | 71 | 57 s | 49 GB | Dec 19, 2026 |
+| NemoChonk Nano 95B A7B Preview, MLX oQ3e with MTP | 96% | 12/15 | 5/6 | 49 | 148 s | 50 GB | Dec 19, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | 95% | not run | 8/11 | 12 | 113 s | 21 GB | Dec 19, 2026 |
 
 <!-- results:end -->
 
-- **Everyday work** is a score over 15 tasks such as code review, reconciling data and using tools.
-- **Hard problems** counts right answers on 15 agent, logic and math tasks.
-- **Challenge questions** counts right answers on a small sample of public questions. Some models have done fewer rounds, so their totals are smaller.
+- **±** is a rough 95% range. If two scores' ranges overlap, call it a tie.
+- **Everyday work** is tasks such as code review, reconciling data and using tools.
+- **Hard problems** is 15 agent, logic and math tasks with provable answers.
+- **Challenge questions** is a small sample of public questions. In the older table some models did fewer rounds, so their totals are smaller.
 - **First answer** is how long the model reasoned before its reply started, on a 1,000-token prompt.
+
+Every model runs at its highest reasoning setting.
 
 What I took from the December 19 runs:
 
-- **Everyday scores are a tie.** Qwen4 scored 85% and 88% on two runs of the same tasks, so these gaps don't rank the models.
+- **Everyday work doesn't separate these four.** They all scored about 95% or more, so look at the harder questions instead.
 - **Muse did best on the harder questions and made me wait for it.** Its typical everyday task took 88 seconds, against 13 for Qwen4.
 - **Qwen4 is the quickest, but it often adds Markdown to answers that should be bare.** That happened on 7 of its 14 right challenge answers, so a program reading its output has to allow for it.
 
-There's no single overall score yet. I also compared nine builds of one model to see what lower precision costs, in the [Qwen3.8-27B study](docs/QWEN38_SHOWDOWN.md#results).
+I also compared nine builds of one model to see what lower precision costs, in the [Qwen3.8-27B study](docs/QWEN38_SHOWDOWN.md#results).
 
 ## Configuration
 

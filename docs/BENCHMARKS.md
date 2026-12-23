@@ -18,6 +18,12 @@ conversion of the original release, then add a line. The command names anything
 it skipped. `--everything FILE` writes a local page with every model, to a path
 Git ignores.
 
+## One score
+
+`llm bench score` runs a model through everything below that needs no large
+download and combines it into one number out of 100. [SCORE.md](SCORE.md) has the
+weights, the rules and how to run it.
+
 ## Challenge samples
 
 ```bash

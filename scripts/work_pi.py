@@ -116,7 +116,7 @@ def grade(task: dict, answer: str, read: set[str]) -> dict[str, bool]:
     return checks
 
 
-def run(task: dict, *, url: str, provider: str, model: dict, key: str, timeout: int):
+def run(task: dict, *, url: str, provider: str, model: dict, key: str, timeout: int, thinking: str | None = None):
     """Only the chosen loopback provider is installed for this invocation."""
     endpoint = urlsplit(url)
     if endpoint.scheme != "http" or endpoint.hostname != "127.0.0.1" or endpoint.username:
@@ -160,15 +160,17 @@ def run(task: dict, *, url: str, provider: str, model: dict, key: str, timeout: 
             "--print",
             task["prompt"],
         ]
-        expected = effort(model["id"])
+        expected = thinking or effort(model["id"])
         if expected:
             command[1:1] = ["--thinking", expected]
         env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
         env.update(HOME=folder, PI_OFFLINE="1", PI_WORK_KEY=key or "dummy", NO_PROXY="127.0.0.1")
         start = time.monotonic()
         try:
+            # Pi waits for piped input to end, so an inherited pipe would hang it forever.
             result = subprocess.run(
-                command, env=env, cwd=project, capture_output=True, text=True, timeout=timeout
+                command, env=env, cwd=project, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired:
             return Response("", error="Pi timeout", latency_s=time.monotonic() - start), {}, []

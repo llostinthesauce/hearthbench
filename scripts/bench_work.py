@@ -93,7 +93,7 @@ class NoRedirect(HTTPRedirectHandler):
 class VerifiedClient(EvalClient):
     """Refuse a changed process, unloaded artifact or changed catalog mapping."""
 
-    def __init__(self, route, pid, key, timeout):
+    def __init__(self, route, pid, key, timeout, budget=None):
         super().__init__(
             api_base=route.url,
             model=route.model,
@@ -105,6 +105,8 @@ class VerifiedClient(EvalClient):
             opener=build_opener(ProxyHandler({}), NoRedirect()).open,
         )
         self.route, self.pid = route, pid
+        self.budget = budget or route.output  # tokens per reply, thinking included
+        self.pi_thinking = None  # leave the level to work_pi
         self.calls = []
 
     def verify(self):
@@ -137,11 +139,11 @@ class VerifiedClient(EvalClient):
 
     def complete(self, case):
         self.verify()
-        result = super().complete(replace(case, max_tokens=self.route.output))
+        result = super().complete(replace(case, max_tokens=self.budget))
         self.verify()
         self.calls.append(
             {
-                "requested": self.route.output,
+                "requested": self.budget,
                 "prompt_tokens": result.prompt_tokens,
                 "generated": result.completion_tokens,
                 "reasoning_chars": result.reasoning_chars,
@@ -224,9 +226,11 @@ def evaluate(client, task, config, pi_key):
         else:
             provider = pi_config.desired_providers(config)[r.backend]
             model = {**provider["models"][0], "compat": provider.get("compat", {})}
+        model["maxTokens"] = client.budget
         client.verify()
         result, checks, observed = work_pi.run(
-            sample, url=r.url, provider=r.backend, model=model, key=pi_key, timeout=client.timeout
+            sample, url=r.url, provider=r.backend, model=model, key=pi_key, timeout=client.timeout,
+            thinking=client.pi_thinking,
         )
         client.verify()
         rubric = sample["rubric"]
@@ -277,6 +281,21 @@ def evaluate(client, task, config, pi_key):
         turns=list(client.calls),
         files_read=observed,
     )
+
+
+def credentials(config, target):
+    """Local keys for the server and for Pi. Only oMLX needs any."""
+    if target.backend != "omlx":
+        return "", ""
+    base = config["serving"]["omlx"]["base_path"]
+    key = json.loads((base / "settings.json").read_text())["auth"]["api_key"]
+    provider = json.loads((pi_config.AGENT_DIR / "models.json").read_text())["providers"]["omlx"]
+    if provider["baseUrl"].rstrip("/") != local_config.endpoint(config, "omlx"):
+        raise ValueError("Pi and oMLX endpoints differ")
+    pi_key = provider["apiKey"]
+    if not key or not pi_key:
+        raise ValueError("Missing local oMLX credentials")
+    return key, pi_key
 
 
 def run(args, config):
@@ -351,17 +370,8 @@ def run(args, config):
         )
         manifest["runs"].append(info)
         save()
-        key = pi_key = ""
         try:
-            if target.backend == "omlx":
-                base = config["serving"]["omlx"]["base_path"]
-                key = json.loads((base / "settings.json").read_text())["auth"]["api_key"]
-                provider = json.loads((pi_config.AGENT_DIR / "models.json").read_text())["providers"]["omlx"]
-                if provider["baseUrl"].rstrip("/") != local_config.endpoint(config, "omlx"):
-                    raise ValueError("Pi and oMLX endpoints differ")
-                pi_key = provider["apiKey"]
-                if not key or not pi_key:
-                    raise ValueError("Missing local oMLX credentials")
+            key, pi_key = credentials(config, target)
             log = Path(os.devnull) if key else output / f"server-{i + 1}.log"
             with service.owned_server(
                 target.command(args.config),

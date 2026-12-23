@@ -257,6 +257,22 @@ def challenge_review(row):
     return dict(row, score=1.0, checks={"answer": True}, format_ok=False, strict=False)
 
 
+def regrade(row):
+    """Grade a saved prose answer again with the current checks, so runs from any date compare. Files aren't changed."""
+    from evals.offline import work_samples
+
+    if row["status"] != "ok" or row["category"] in ("tool_workflows", "pi_workspace"):
+        return row
+    sample = next((s for s in work_samples.build_cases(row["seed"])
+                   if (s.case_id, s.prompt) == (row["id"], row["prompt"])), None)
+    if sample is None:  # an earlier wording of the task
+        return row
+    checks = sample.grade(row["answer"])
+    score = sum(checks.values()) / len(checks)
+    return dict(row, checks=checks, rubric=sample.rubric, score=score,
+                strict=score == 1 and row["format_ok"] is not False)
+
+
 def report(output: Path, review=None):
     manifest = json.loads((output / "manifest.json").read_text())
     challenge = manifest.get("suite") == "challenge-v1"

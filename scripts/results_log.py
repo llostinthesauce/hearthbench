@@ -33,6 +33,7 @@ ROOT = SCRIPTS.parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import hearth_score  # noqa: E402
 import work_report  # noqa: E402
 
 BUILDS = ROOT / "configs" / "results_models.json"
@@ -201,6 +202,8 @@ def page_problems(text: str, catalog: Catalog) -> list[str]:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if header is None:
             header = cells
+            if header[0] == "Part":
+                problems += [f"unlisted model: {cell}" for cell in header[2:] if cell not in combined]
             continue
         if set(line) <= set("|-: ") or header[0] != "Model":
             continue
@@ -263,6 +266,7 @@ class Store:
         self.catalog = catalog
         self.work, self.challenge, self.hard, self.probes = [], [], [], []
         self.cards, self.speed, self.lengths, self.showdown = [], [], [], []
+        self.scores, self.other_versions = [], 0
         self.skipped: dict[str, int] = defaultdict(int)
         seen: set[tuple] = set()
         for folder, dirs, files in os.walk(Path(root).resolve()):
@@ -289,6 +293,9 @@ class Store:
 
     def _managed(self, path: Path) -> None:
         manifest = read_json(path)
+        if isinstance(manifest, dict) and str(manifest.get("suite", "")).startswith("score-"):
+            self._score(path, manifest)
+            return
         if not isinstance(manifest, dict) or manifest.get("suite") not in ("work-v1", "challenge-v1"):
             return
         for run in manifest["runs"]:
@@ -298,8 +305,7 @@ class Store:
             if not build or not rows:
                 continue
             is_work = manifest["suite"] == "work-v1"
-            if not is_work:
-                rows = [work_report.challenge_review(row) for row in rows]
+            rows = [work_report.regrade(row) if is_work else work_report.challenge_review(row) for row in rows]
             (self.work if is_work else self.challenge).append(dict(
                 build=build, date=run_date(path), rows=rows, seed=manifest["seed"],
                 planned=manifest["tasks"], effort=run.get("effort"),
@@ -307,6 +313,21 @@ class Store:
                 stats=work_report.summarize(rows),
                 complete=run["status"] == "complete" and len(rows) == manifest["tasks"],
             ))
+
+    def _score(self, path: Path, manifest: dict) -> None:
+        """Only runs of the current version's exact tasks and grading. The score is worked out again here."""
+        if manifest.get("quick"):
+            return
+        if manifest["tasks_sha256"] != hearth_score.tasks_sha() or manifest["graders_sha256"] not in hearth_score.GRADERS:
+            self.other_versions += 1
+            return
+        file = path.parent / manifest["path"]
+        rows = read_lines(file) if file.exists() else []
+        if rows and (build := self._build(manifest["model"])):
+            self.scores.append(dict(build=build, date=run_date(path), when=manifest["sessions"][0]["started"],
+                                    effort=manifest["effort"], runtime=manifest["runtime"],
+                                    context=manifest["context"],
+                                    speed=manifest.get("speed", {}), **hearth_score.summarize(rows)))
 
     def _summary(self, path: Path) -> None:
         data = read_json(path)
@@ -475,6 +496,83 @@ def newest(runs: list[dict], key) -> list[dict]:
     return list(latest.values())
 
 
+# -- the score ---------------------------------------------------------------
+
+
+def best_known(store: Store) -> list[dict]:
+    """The latest finished score per build, runtime and setting, or the latest attempt if none finished."""
+    def key(run):
+        return run["build"].file, run["runtime"], run["effort"]
+    done = newest([r for r in store.scores if r["complete"]], key)
+    have = {key(run) for run in done}
+    started = newest([r for r in store.scores if key(r) not in have], key)
+    return sorted(done, key=lambda r: -r["score"]) + sorted(started, key=lambda r: -r["finished"])
+
+
+def score_text(run: dict) -> str:
+    if not run["complete"]:
+        return f"partial ({run['finished']}/{run['planned']})"
+    return f"{run['score']:.0f} ± {run['margin']:.0f}"
+
+
+def score_glance(store: Store) -> list[str]:
+    """Finished scores, for the README and the top of the page."""
+    rows = []
+    for run in (r for r in best_known(store) if r["complete"]):
+        rate = run["speed"].get("output_tokens_per_second")
+        run["build"].dates.add(run["date"])
+        rows.append([f"{run['build'].model}, {run['build'].build}", f"**{score_text(run)}**",
+                     *(f"{run['groups'][group]:.0%}" for group in hearth_score.GROUPS),
+                     f"{rate:.0f}" if rate else "—", duration(run["seconds"]), day_text(run["date"])])
+    if not rows:
+        return ["No model has finished a score run yet."]
+    return table(["Model", "Score", *hearth_score.GROUPS.values(), "Output tok/s", "Full run", "Tested"], rows, 1)
+
+
+def duration(seconds: float) -> str:
+    whole = round(seconds / 60)
+    return f"{whole // 60} h {whole % 60:02d} min" if whole >= 60 else f"{whole} min"
+
+
+def score_section(store: Store) -> list[str]:
+    weights = {group: sum(p.weight for p in hearth_score.PARTS if p.group == group) for group in hearth_score.GROUPS}
+    total = sum(part.tasks for part in hearth_score.PARTS)
+    lines = [
+        f"## Hearthbench score {hearth_score.VERSION}", "", *score_glance(store), "",
+        f"100 means full marks on {total} fixed tasks: "
+        + ", ".join(f"{title.lower()} {weights[group]:g}%" for group, title in hearth_score.GROUPS.items())
+        + ". The ± is a rough 95% range that comes from having so few tasks, so treat scores whose ranges overlap as a "
+          "tie. Speed doesn't count towards the score. [How it works](SCORE.md).",
+    ]
+    runs = best_known(store)
+    if not runs:
+        return lines
+    rows = []
+    for run in runs:
+        speed = run["speed"]
+        rate, first = speed.get("output_tokens_per_second"), speed.get("time_to_first_token_s")
+        rows.append([*names(run["build"], run["date"]), run["runtime"], effort_text(run["effort"], run["build"]),
+                     f"{run['context'] // 1024}K", day_text(run["date"]), score_text(run), run["cut_off"], run["refused"], run["format_misses"],
+                     f"{run['median_s']:.1f} s" if run["median_s"] else "—", f"{run['generated']:,}",
+                     f"{rate:.1f}" if rate else "—", f"{first:.2f} s" if first else "—"])
+    lines += ["", "How each run went. A reply cut off by the 32,768-token limit counts as wrong, and so does a request the "
+              "server refuses twice. \"Wrong format\" counts right answers that kept their credit despite missing the "
+              "requested format.", "",
+              *table(["Model", "Build", "Runtime", "Thinking", "Context", "Tested", "Score", "Cut off", "Refused", "Wrong format",
+                      "Median task", "Tokens written", "Output tok/s", "First token"], rows, 6)]
+    rows = []
+    for part in hearth_score.PARTS:
+        cells = []
+        for run in runs:
+            item = run["parts"][part.name]
+            cells.append("—" if not item["done"] else f"{item['share']:.0%}" if part.name == "work"
+                         else f"{item['credit']:g}/{item['graded']}")
+        rows.append([part.title, f"{part.weight:g}", *cells])
+    lines += ["", "Every part, with its weight:", "",
+              *table(["Part", "Weight", *(f"{r['build'].model}, {r['build'].build}" for r in runs)], rows, 1)]
+    return lines
+
+
 # -- everyday work -----------------------------------------------------------
 
 
@@ -545,15 +643,17 @@ def work_section(store: Store) -> list[str]:
                 gap = "—"
                 if run is not top[0]:
                     stats = work_report.delta(work_report.paired([top[0]["rows"], run["rows"]]), seed)
-                    gap = (f"{-100 * stats['difference']:+.1f} ({-100 * stats['high']:+.1f} "
-                           f"to {-100 * stats['low']:+.1f})")
+                    gap = (f"{0 - 100 * stats['difference']:+.1f} ({0 - 100 * stats['high']:+.1f} "
+                           f"to {0 - 100 * stats['low']:+.1f})")
                 rows.append([*names(run["build"]), *(f"{run['stats']['categories'][g]:.0%}" for g in WORK_GROUPS), gap])
             lines += table(["Model", "Build", *WORK_GROUPS.values(), "Gap in points"], rows)
     lines += ["", "The grader looks for specific statements in prose, so it can miss a correct answer that is worded "
-              "differently."]
+              "differently. This page grades the saved answers again with the current checks, so a score here can differ "
+              "from the one printed when the run finished."]
     if any(run["date"] == "2026-12-11" for run in store.work):
-        lines[-1] += (" Another AI model reread both December 11 rounds against the same checks, knowing which model "
-                      "wrote what, and the four scores rose by 7 to 19 points. The tables show the automatic scores.")
+        lines[-1] += (" I corrected the checks on December 23, after finding they had failed many right answers. As a "
+                      "test, I compared them with a review of the December 11 answers that another AI model did at the "
+                      "time. The old checks agreed with it on 108 of 136 verdicts and the corrected ones on 134.")
     return lines
 
 
@@ -641,8 +741,8 @@ def hard_section(store: Store) -> list[str]:
     lines = ["## Hard problems", "",
              "One pass over 15 problems with checkable answers: four agent tasks in a simulated repository, three "
              "finite state machines, four counting or probability questions and four logic puzzles. The puzzles were "
-             "written for this set and their answers were worked out by enumeration. The problems aren't in the repo "
-             "yet, so you can't rerun this one.", ""]
+             "written for this set and their answers were worked out by enumeration. The same 15 are now part of the "
+             "[Hearthbench score](SCORE.md).", ""]
     lines += table(["Model", "Build", "Thinking", "Tested", "Solved", *HARD_GROUPS.values(), "Cut off", "Median task",
                     "Total time"], rows, 4)
     if any(run["date"] == "2026-12-19" for run in runs):
@@ -884,7 +984,9 @@ def render(store: Store) -> str:
         "Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory. It covers stock "
         "public releases and plain conversions of them.", "",
         "`llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.", "",
+        *score_section(store), "",
         "## Recent models", "",
+        "These runs came before the score, so none of them count towards it.", "",
         *glance(store), "",
         "- **Everyday work** is a score over 15 tasks. **Hard problems** and **challenge questions** are counts of right "
         "answers, and the challenge total depends on how many rounds a model has done.",
@@ -894,7 +996,7 @@ def render(store: Store) -> str:
     if note := repeat_note(store):
         lines.append(f"- {note}")
     lines += [
-        "- There is no single overall score yet.", "",
+        "",
         "## Reading the tables", "",
         "- A row is one build on one runtime with one thinking setting. Change any of those and the numbers move.",
         "- Tables group runs that can be compared. Settings, runtimes and tasks changed a lot during 2026, so numbers "
@@ -931,7 +1033,9 @@ def render(store: Store) -> str:
 
 
 def readme_block(store: Store) -> str:
-    return "\n".join([START, "", *glance(store), "", END])
+    return "\n".join([START, "", *score_glance(store), "",
+                      "The older runs below used only some of those tasks, so they don't have a score:", "",
+                      *glance(store), "", END])
 
 
 def replace_block(text: str, block: str) -> str:
@@ -979,6 +1083,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {name} ({count})")
     changed = [path for path, text in ((PAGE, page), (README, readme))
                if not path.exists() or path.read_text() != text]
+    if store.other_versions:
+        print(f"Skipped {store.other_versions} score run(s) from another version of the tasks or grading.")
     if args.check:
         for path in changed:
             print(f"Out of date: {path.relative_to(ROOT)}. Run llm results.")
