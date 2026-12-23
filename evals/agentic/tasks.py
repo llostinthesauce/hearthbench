@@ -326,8 +326,9 @@ def _assess_synth(workspace: Workspace, trajectory: Trajectory) -> List[Check]:
     for line in reversed([l.strip() for l in text.splitlines() if l.strip()]):
         final_line = line
         break
-    match = re.search(r"TOTAL:\s*([0-9]+(?:\.[0-9]+)?)", text, re.IGNORECASE)
-    stated = float(match.group(1)) if match else None
+    # The last one: working such as "Total: 384.00 + 46.08" can come before the answer.
+    totals = re.findall(r"TOTAL:\s*([0-9]+(?:\.[0-9]+)?)", text, re.IGNORECASE)
+    stated = float(totals[-1]) if totals else None
     unchanged = _pricing(workspace) == FIXTURE["src/pricing.py"]
     return [
         Check("changed_nothing", unchanged and _tests_untouched(workspace),

@@ -44,7 +44,8 @@ DECLINE = (
     "not provided", "does not provide", "no information", "not in the context",
     "not given", "does not say", "doesn't say", "cannot be determined",
     "can't be determined", "not answerable", "insufficient information",
-    "not contain", "does not appear",
+    "not contain", "does not appear", "not included in the", "not included in this",
+    "not included here",
 )
 CONFLICT = (
     "contradict", "conflict", "inconsistent", "disagree", "two different",

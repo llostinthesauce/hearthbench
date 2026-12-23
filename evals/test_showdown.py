@@ -478,6 +478,9 @@ def test_grounding_penalises_both_hallucination_and_over_refusal():
     unanswerable = next(c for c in grounding.build_cases() if c.case_id == "gr_unans_revenue")
     assert grounding.score(unanswerable, "The context does not state it.").passed
     assert not grounding.score(unanswerable, "About 4.2 million.").passed
+    terms = next(c for c in grounding.build_cases() if c.case_id == "gr_partial_terms")
+    assert grounding.score(terms, "Those are on pages 2 and 3, which are not included in the text.").passed
+    assert not grounding.score(terms, "Payment is due in 30 days. Taxes are not included.").passed
 
     answerable = next(c for c in grounding.build_cases() if c.case_id == "gr_ans_staff")
     over = grounding.score(answerable, "That is not stated in the context.")

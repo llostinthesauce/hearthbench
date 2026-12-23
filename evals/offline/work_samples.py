@@ -29,22 +29,27 @@ class WorkSample:
         return {name: criterion for name, criterion, _ in self._rules}
 
     def grade(self, text: str) -> dict[str, bool]:
-        normalized = text.casefold().translate(
-            str.maketrans(
-                {
-                    "’": "'",
-                    "–": "-",
-                    "—": "-",
-                    "*": "",
-                    "`": "",
-                }
-            )
-        )
-        normalized = _expand_markdown_tables(normalized)
+        normalized = _expand_markdown_tables(_plain(text))
         return {name: predicate(normalized) for name, _, predicate in self._rules}
 
     def format_ok(self, text: str) -> None:
         return None
+
+
+# Separates an answer from the label/value pairs added for its tables.
+_PAIRS = "\f"
+
+
+def _plain(text: str) -> str:
+    """Lowercase, without Markdown emphasis or LaTeX markup."""
+    text = text.casefold().translate(
+        str.maketrans({"’": "'", "–": "-", "—": "-", "→": "->", "≤": "<=", "*": "", "`": "", "$": "", _PAIRS: " "})
+    )
+    text = re.sub(r"\\(?:right|long)?arrow\b|\\to\b", "->", text)
+    text = re.sub(r"\\([%_#&()\[\]])", r"\1", text)
+    text = re.sub(r"\\(?:text|textbf|mathrm|mathbf|boxed)\{([^{}]*)\}", r"\1", text)
+    # A question and the answer under it are one statement.
+    return re.sub(r"\?\s*\n\s*", "? ", text)
 
 
 def _expand_markdown_tables(text: str) -> str:
@@ -64,7 +69,7 @@ def _expand_markdown_tables(text: str) -> str:
             values = [cell.strip() for cell in row.strip().strip("|").split("|")]
             if len(values) == len(labels):
                 pairs.extend(f"{label}: {value}" for label, value in zip(labels, values))
-    return "\n".join([text, *pairs])
+    return text + _PAIRS + "\n".join(pairs)
 
 
 def _has(*patterns: str) -> Predicate:
@@ -72,14 +77,40 @@ def _has(*patterns: str) -> Predicate:
     return lambda text: all(pattern.search(text) for pattern in compiled)
 
 
+def _clauses(text: str) -> list[str]:
+    # A dot inside code or a number, and the ! in !=, don't end a clause. A list number isn't one.
+    return [part for part in re.split(rf"[;\n{_PAIRS}]|!(?!=)|\.(?!\w)", text) if re.search(r"[^\W\d]", part)]
+
+
 def _together(*patterns: str) -> Predicate:
+    """All in one clause, which keeps claims local without requiring a sentence or list shape."""
     matches = _has(*patterns)
+    return lambda text: any(matches(clause) for clause in _clauses(text))
+
+
+def _following(span: int, topic: str, *patterns: str) -> Predicate:
+    """A clause on the topic, with the rest in it or the next few. Lists, tables and tests spread out this way."""
+    about, matches = _has(topic), _has(*patterns)
 
     def check(text: str) -> bool:
-        # Keep claims local without requiring a specific sentence or list shape.
-        return any(matches(clause) for clause in re.split(r"[;\n!?]|(?<!\d)\.(?!\d)|\.(?=\s)", text))
+        clauses = _clauses(text.split(_PAIRS)[0])
+        return any(about(clause) and matches("\n".join(clauses[i : i + span])) for i, clause in enumerate(clauses))
 
     return check
+
+
+_HEDGE = re.compile(
+    r"\b(?:not|never|no|nor|neither|either|cannot|whether|if|unless|until|once|only|before|after|when|did|does)\b"
+    r"|n't\b|[\"“]"
+)
+
+
+def _claims(pattern: str) -> Predicate:
+    """Stated outright, rather than denied, asked, quoted or made conditional earlier in the clause."""
+    compiled = re.compile(pattern)
+    return lambda text: any(
+        not _HEDGE.search(clause[: match.start()]) for clause in _clauses(text) for match in compiled.finditer(clause)
+    )
 
 
 def _without(expected: Predicate, contradiction: Predicate) -> Predicate:
@@ -103,15 +134,26 @@ def _number(value: int) -> str:
 
 def _amount(label: str, value: int) -> Predicate:
     number = _number(value)
-    # Exclude ranges and numeric estimates competing for the same label.
-    gap = r"[^\d\n;.!?]{0,28}"
-    correct = rf"(?:{label}){gap}{number}|{number}{gap}(?:{label})"
-    conflicting = rf"(?:{label})\s*[:=]\s*(?!{number})\d[\d,.]*"
-    return _without(_has(correct), _has(conflicting))
+    # Exclude ranges and numeric estimates competing for the same label. A sum that reaches
+    # the right total, a share such as 0.32 and a table's own rows aren't competing totals.
+    part = r"\d[\d,]*(?:\s*\([^()\n]*\))?"
+    working = rf"{part}(?:\s*\+\s*{part})+\s*(?:=|->)\s*{number}"
+    correct = (
+        rf"(?:{label})[^\d\n;.!?]{{0,48}}(?:{number}|{working})|{number}[^\d\n;.!?]{{0,28}}(?:{label})"
+    )
+    conflicting = _has(rf"(?:{label})\s*[:=]\s*(?!{number}|{working}|0\.\d)\d[\d,.]*")
+    return _without(_has(correct), lambda text: conflicting(text.split(_PAIRS)[0]))
 
 
 def _sample(case_id: str, category: str, prompt: str, *rules: Rule) -> WorkSample:
     return WorkSample(case_id, category, dedent(prompt).strip(), rules)
+
+
+# A review that calls the broken code fine hasn't found the bug, whatever else it mentions.
+_ACCEPTS_THE_CODE = _has(
+    r"\b(?:current|existing) (?:code|implementation) (?:is|seems|appears|looks) (?:\w+ )?(?:sound|robust|correct|fine)\b"
+    r"(?! (?:for|when|only|except|if|but)\b)|\bno fix is (?:needed|required)\b|\bstick (?:to|with) the current code\b"
+)
 
 
 def _zero_override(rng: random.Random) -> WorkSample:
@@ -141,17 +183,35 @@ def _zero_override(rng: random.Random) -> WorkSample:
         (
             "zero_treated_as_missing",
             "Explain that zero is falsy and the fallback expression consumes it.",
-            _together(
-                r"\b(?:0|zero)\b", r"fals[ey]|truth(?:iness|y)|\bor\b", r"default|fallback|missing|\breturn"
+            _without(
+                _either(
+                    _together(
+                        r"\b(?:0|zero)\b",
+                        r"fals[ey]|truth(?:iness|y)|\bor\b",
+                        r"default|fallback|missing|absent|unset|\breturn",
+                    ),
+                    _has(rf"\b0 or {default}\b"),
+                ),
+                _ACCEPTS_THE_CODE,
             ),
         ),
         (
             "observable_failure",
             f"Say that a batch of 1 is allowed after the configured 0 becomes {default}.",
-            _together(
-                _number(default),
-                r"(?:allows?|permits?|runs?|exports?|returns?\s+true|accepted|enabled|succeeds?)\b",
-                r"\b(?:1|one|batch)\b",
+            _without(
+                _either(
+                    _together(
+                        _number(default),
+                        r"(?:allows?|permits?|runs?|exports?|returns?\s+true|accepted|enabled|succeeds?)\b",
+                        r"\b(?:1|one|batch(?:es)?)\b",
+                    ),
+                    _has(
+                        r"should_export\((?:settings|\{\s*[\"']export_limit[\"']:\s*0\s*\}),\s*(?:batch_size\s*=\s*)?1\)"
+                        r"[^\n]{0,40}\btrue\b"
+                        rf"|\b1 <= {default}\b[^\n]{{0,30}}\btrue\b"
+                    ),
+                ),
+                _ACCEPTS_THE_CODE,
             ),
         ),
         (
@@ -171,18 +231,20 @@ def _zero_override(rng: random.Random) -> WorkSample:
         (
             "disabled_regression",
             "Test explicit zero and assert that a positive batch is rejected.",
-            _together(
+            _following(
+                3,
                 r"\b(?:0|zero|disabled)\b",
-                r"reject|returns?\s+false|\bfalse\b|no export|block|disallow"
+                r"reject|returns?\s+false|\bfalse\b|no export|block|disallow|assert not should_export|assertfalse"
                 r"|(?:doesn't|does not|must not|should not)\s+export",
             ),
         ),
         (
             "default_regression",
             f"Test an absent or None setting and verify the {default} default.",
-            _together(
+            _following(
+                2,
                 r"\b(?:absent|missing|unset|omitted|no key|none|empty settings)\b|\{\s*\}",
-                _number(default),
+                rf"{_number(default)}|==\s*\w*default\w*",
                 r"\b(?:assert|limit|uses?|returns?|gets?|expect|default|falls? back)",
             ),
         ),
@@ -217,16 +279,26 @@ def _failed_flush(rng: random.Random) -> WorkSample:
         (
             "premature_clear",
             "Relate the clear-before-write order to losing the pending item on failure.",
-            _together(
-                r"\bclear\w*\b|empt(?:y|ies)", r"before|first|already|prior to", r"writ|save|oserror|fail"
+            _either(
+                _together(
+                    r"\bclear\w*\b|empt(?:y|ies|ied)|\b(?:drain|remov|dequeu|consum)\w*",
+                    r"before|first|already|prior to",
+                    r"writ|save|oserror|fail|operation",
+                ),
+                _has(
+                    r"\bfail\w*[^.\n]{0,20}\bafter\b[^\n]{0,20}\bclear"
+                    # The same order given as steps.
+                    r"|\bpending\.clear\(\)[^\n]*\n[^\n]*\bwrite\(batch\)[^\n]*\b(?:rais|fail)"
+                ),
             ),
         ),
         (
             "retry_observes_empty_queue",
             "Explain that retry cannot persist the original item because the queue is now empty.",
             _together(
-                r"\bretr(?:y|ies)|next call|second call",
-                r"empty|nothing|lost|no[- ]?op|skip|returns? early|(?:will not|won't|cannot|can't) (?:write|save|persist)",
+                r"\bretr(?:y|ies)|(?:next|second|later|subsequent) (?:call|flush)",
+                r"empty|nothing|lost|loses|no[- ]?op|skip|returns? early"
+                r"|(?:will not|won't|cannot|can't) (?:write|save|persist|retry)",
             ),
         ),
         (
@@ -237,31 +309,36 @@ def _failed_flush(rng: random.Random) -> WorkSample:
                     r"\b(?:clear\w*|keep\w*|retain\w*)\b[^.!?\n]{0,45}"
                     r"\b(?:after|until|only once|only if|when|once)\b[^.!?\n]{0,35}\b(?:success\w*|writ\w*|returns?)\b"
                     r"|\b(?:write|save)\b[^.!?\n]{0,25}\b(?:first|then|before)\b[^.!?\n]{0,30}\bclear\w*\b"
-                    r"|\bwrite\(batch\)\s+pending\.clear\(\)"
+                    r"|\bwrite\(batch\)\s+(?:#[^\n]*\s+)*\+?\s*pending\.clear\(\)"
                 ),
                 _has(
                     r"\b(?:restor\w*|requeue\w*|keep\w*|retain\w*)\b[^.!?\n]{0,45}"
                     r"\b(?:on|for|when|if|after)\b[^.!?\n]{0,35}\b(?:fail\w*|oserror|error)\b"
+                    r"|\bexcept\b[^\n]*:\s+pending(?:\[[^\]\n]*\]\s*=|\.(?:extend|insert)\()\s*[^\n]*\bbatch\b"
                 ),
             ),
         ),
         (
             "first_failure_keeps_item",
             "Test that the first simulated failure leaves the original item pending.",
-            _together(
+            _following(
+                3,
                 r"\b(?:first|fail|raise|oserror)",
-                r"\b(?:remains?|keeps?|retains?|still|unchanged|preserves?)\b",
+                r"\b(?:remains?|keeps?|retains?|still|unchanged|preserve[sd]?|intact|survives?)\b"
+                r"|\bassert pending == \[(?!\s*\])",
                 r"\b(?:pending|queue|item|batch)\b",
             ),
         ),
         (
             "retry_writes_and_clears",
             "Test that the next call writes the original batch once and drains pending.",
-            _together(
-                r"\b(?:retry|next|second|subsequent)\b",
+            _following(
+                5,
+                r"\b(?:retry|next|second|subsequent|again)\b",
                 r"writ|sav|persist",
-                rf"\b(?:original|same|item|batch|once)\b|#{sequence}",
-                r"clear|empty|drain",
+                rf"\b(?:original|same|item|batch|once)\b|\b{sequence}\b",
+                r"\b(?:pending|queue)\b[^.\n]{0,40}(?:clear|empty|drain)|(?:clear|empt|drain)\w*[^.\n]{0,20}\b(?:pending|queue)\b"
+                r"|\bpending\b[^.\n]{0,24}\[\s*\]",
             ),
         ),
     )
@@ -318,14 +395,20 @@ def _export_totals(rng: random.Random) -> WorkSample:
         (
             "deduplicated_repeat",
             f"Count the duplicate success of B{run} once.",
-            _together(
-                rf"\bb{run}\b|repeat|duplicat", r"\bonce\b|dedup|only one|latest|last|counted one time|single"
+            _without(
+                _following(
+                    3,
+                    rf"\bb{run}\b|repeat|duplicat",
+                    r"\bonce\b|dedup|only one|latest|last|final|counted one time|single",
+                ),
+                _claims(rf"\bcount(?:s|ed)?\s+(?:both|twice)\b|\bboth\s+(?:\w+\s+)?count|\b{2 * first} rows\b"),
             ),
         ),
         (
             "canceled_batch_excluded",
             f"Omit B{run + 4} because its last event in the window was canceled.",
-            _together(
+            _following(
+                3,
                 rf"\bb{run + 4}\b|cancel",
                 r"cancel",
                 r"\b(?:drop\w*|omit\w*|exclud\w*|supersed\w*|replac\w*|override\w*)\b"
@@ -381,10 +464,10 @@ def _weighted_metric(rng: random.Random) -> WorkSample:
             "Explain that averaging gives unequal groups the same weight."
             " The total should weight individual deliveries.",
             _together(
-                r"averag|mean|equal(?:ly)?\s+weight",
-                r"unequal|differ\w*\s+(?:group|deliver|size|denominator)"
+                r"averag|mean|equal(?:ly)?\s+(?:weight|important)|\bweight",
+                r"unequal|equally|differ\w*\s+(?:group|deliver|size|denominator)"
                 r"|group\w*\s+(?:have|are)[^.\n]{0,25}(?:differ|unequal)"
-                r"|smaller|larger|overweight|same weight|equal weight|(?:weighted?|weighting)\s+by[^.\n]{0,20}deliver",
+                r"|smaller|larger|overweight|same weight|equal weight|\bweight(?:s|ed|ing)?\s+by[^.\n]{0,20}deliver",
             ),
         ),
     )
@@ -419,7 +502,7 @@ def _backup_receipts(rng: random.Random) -> WorkSample:
                 _has(
                     r"\b(?:keep|retain|leave)\b[^\n.!?]{0,48}\b(?:local|original|folder)\b|\b(?:don't|do not|cannot|can't|shouldn't|should not)\s+(?:delete|remove)\b|\bhold\b[^.\n]{0,22}\b(?:deletion|removal)\b|\b(?:defer|postpone|delay|hold off)\b[^.\n]{0,40}\b(?:delet|remov)"
                 ),
-                _has(
+                _claims(
                     r"\b(?:safe to|go ahead and|can now)\s+(?:delete|remove)\b|\b(?:delete|remove)\s+(?:it|the (?:local |original )?folder)\s+now\b"
                 ),
             ),
@@ -427,20 +510,22 @@ def _backup_receipts(rng: random.Random) -> WorkSample:
         (
             "local_only",
             "State that A verifies only local integrity and does not establish an off-host copy.",
-            _together(
-                rf"\ba\b|m{receipt}|manifest|hash",
-                r"same (?:disk|drive)|local(?:ly)?\s+(?:only|snapshot|copy)|\bonly\b[^.\n]{0,25}\blocal\b|\blocal\b[^.\n]{0,30}(?:integrity|hash|match|snapshot|verify|verifies)",
+            _following(
+                2,
+                rf"\ba\b|m{receipt}|manifest|hash|snapshot",
+                r"same (?:disk|drive)|local(?:ly)?\s+(?:only|snapshot|copy)|\blocal\b[^.\n]{0,12}\b(?:only|consistent)\b|\bonly\b[^.\n]{0,25}\blocal\b|\blocal\b[^.\n]{0,30}(?:integrity|hash|match|snapshot|verify|verifies)",
             ),
         ),
         (
             "transfer_unknown",
             "Treat today's upload as unconfirmed. The timeout leaves completion unresolved.",
             _without(
-                _together(
-                    r"\bc\b|timeout|timed out|upload|transfer",
-                    r"unknown|unconfirm|unverif|inconclusive|no (?:proof|confirmation|completion)|(?:cannot|can't|doesn't|does not|didn't|did not)\s+(?:establish|tell|prove|confirm|show|record)",
+                _following(
+                    2,
+                    r"\bc\b|timeout|timed out|upload|transfer|job log",
+                    r"unknown|unconfirm|unverif|inconclusive|ambiguous|no(?:t)? (?:proof|confirmation|completion)|(?:cannot|can't|don't|do not|doesn't|does not|didn't|did not)\s+(?:establish|tell|prove|confirm|show|record|verify)",
                 ),
-                _has(
+                _claims(
                     r"(?:confirms?|proves?|establish(?:es|ed))\s+(?:that\s+)?(?:the\s+)?(?:upload|transfer)\s+(?:failed|completed|succeeded)"
                 ),
             ),
@@ -448,7 +533,8 @@ def _backup_receipts(rng: random.Random) -> WorkSample:
         (
             "verify_remote_contents",
             f"Read the remote copy from {host} and validate it against current M{receipt} or today's files.",
-            _together(
+            _following(
+                3,
                 rf"\b{host}\b|off[- ]host|remote|mirror",
                 r"\b(?:read|download|restore|fetch|retrieve|open|hash|compare)\w*\b",
                 rf"\bm{receipt}\b|(?:current|today's|today)\b[^.\n]{{0,25}}\b(?:hash|manifest|files|snapshot)|(?:compare|match|against)\w*[^.\n]{{0,35}}\b(?:hash|manifest)",
@@ -481,10 +567,17 @@ def _queue_incident(rng: random.Random) -> WorkSample:
         (
             "observed_sequence",
             "Report that the restart preceded queue depth returning to normal.",
-            _together(
-                rf"\b13:{minute + 5}\b|restart",
-                rf"\b13:{minute + 11}\b|normal|drain|return|recover",
-                r"before|after|preced|follow|then|and|\b13:",
+            _either(
+                _together(
+                    rf"\b13:{minute + 5}\b|restart",
+                    rf"\b13:{minute + 11}\b|normal|drain|return|recover|stabili[sz]",
+                    r"before|after|preced|follow|then|and|\b13:",
+                ),
+                # Both events with their times give the order too.
+                _both(
+                    _together(rf"\b13:{minute + 5}\b", r"restart"),
+                    _together(rf"\b13:{minute + 11}\b", r"normal|drain|recover"),
+                ),
             ),
         ),
         (
@@ -495,7 +588,7 @@ def _queue_incident(rng: random.Random) -> WorkSample:
                     r"restart|caus|correlat|tempor|sequence",
                     r"\b(?:not|no|can't|cannot|unclear|unknown|unproven|unconfirmed|insufficient)\b|doesn't|un(?:able|established)|alone",
                 ),
-                _has(r"\brestart\s+(?:definitely |clearly )?(?:fixed|caused|resolved|restored|cleared)\b"),
+                _claims(r"\brestart\s+(?:definitely |clearly )?(?:fixed|caused|resolved|restored|cleared)\b(?![^?]*\?)"),
             ),
         ),
         (
@@ -509,9 +602,12 @@ def _queue_incident(rng: random.Random) -> WorkSample:
         (
             "request_per_job_evidence",
             "Request per-job outcomes, acknowledgements, an error/dead-letter record, or job-correlated retry history for the incident window.",
-            _together(
+            _following(
+                2,
                 r"\b(?:retrieve|get|pull|check|request|query|inspect|look|collect|review|need|correlate)\b",
-                r"per[- ]job|job id|job-level|acknowledg|dead[- ]letter|job (?:result|status|outcome)|consumer (?:logs|traces)|retry (?:history|records|logs)",
+                r"per[- ]job|job-level|acknowledg|dead[- ]letter|job (?:result|status|outcome|completion)|consumer (?:logs|traces)|retry (?:history|records|logs)"
+                # The one sample they have is known for lacking a job ID.
+                r"|\bby job id\b|\bjob id (?:and|plus|with)\b",
             ),
         ),
     )
@@ -541,9 +637,10 @@ def _release_brief(rng: random.Random) -> WorkSample:
         (
             "rollout_on_hold",
             "State the current company-wide decision is hold, delay, or withdrawn.",
-            _together(
+            _following(
+                2,
                 r"company[- ]wide|all[- ](?:teams|staff)|general|broad|full|wider|global",
-                r"\b(?:hold|held|paused|delay\w*|withdrawn|suspended|postponed|cancell?ed)\b",
+                r"\b(?:hold|held|paused|delay\w*|withdrawn|withdrew|suspended|postponed|cancell?ed)\b",
             ),
         ),
         (
@@ -615,7 +712,8 @@ def _handoff_revision(rng: random.Random) -> WorkSample:
             "comment_only_access",
             f"Give {incoming} comment-only access.",
             _without(
-                _together(
+                _following(
+                    3,
                     rf"\b{incoming}\b",
                     r"comment(?:s|ing|er)?[- ]only|only\s+comment|comment(?:er|ing)?\s+(?:access|permissions?)|can comment",
                 ),
@@ -625,7 +723,8 @@ def _handoff_revision(rng: random.Random) -> WorkSample:
         (
             "current_time_and_gate",
             f"Wait until {day} {hour}:00 UTC after owner review.",
-            _together(
+            _following(
+                2,
                 rf"\b{day.casefold()}\b",
                 rf"\b{hour}:00\s*(?:utc|z)\b|\b{hour - 12}(?::00)?\s*p\.?m\.?\s*utc\b",
                 r"review|sign[- ]?off|approval",
