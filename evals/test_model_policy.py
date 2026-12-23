@@ -5,6 +5,8 @@ import struct
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 
@@ -166,3 +168,54 @@ def test_registry_keeps_positive_benchmark_budget_separate_from_native_serving(
     row = model_registry.iter_models(registry)[0]
     assert row["ctx_cap"] == 98304
     assert row["context_policy"]["default"] == "native"
+
+
+def _gguf_with_vocabulary(path, strings, *, declared=None):
+    """Metadata shaped like a real file: a string array before the value we need."""
+    def text(raw):
+        return struct.pack("<Q", len(raw)) + raw
+    count = len(strings) if declared is None else declared
+    path.write_bytes(
+        b"GGUF" + struct.pack("<IQQ", 3, 0, 3)
+        + text(b"general.architecture") + struct.pack("<I", 8) + text(b"fixture")
+        + text(b"tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, count)
+        + b"".join(text(item) for item in strings)
+        + text(b"fixture.context_length") + struct.pack("<II", 4, 4096)
+    )
+    return path
+
+
+def test_gguf_reader_skips_a_vocabulary_to_reach_later_metadata(tmp_path):
+    from model_policy import _gguf
+
+    model = _gguf_with_vocabulary(tmp_path / "m.gguf", [b"", b"a", "é".encode(), b"x" * 300])
+    assert _gguf(model) == {"general.architecture": "fixture", "fixture.context_length": 4096}
+
+
+def test_gguf_reader_rejects_a_vocabulary_that_runs_past_the_file(tmp_path):
+    from model_policy import _gguf
+
+    short = _gguf_with_vocabulary(tmp_path / "short.gguf", [b"a"], declared=200)
+    with pytest.raises(ValueError):
+        _gguf(short)
+    long_string = tmp_path / "long.gguf"
+    long_string.write_bytes(
+        b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + struct.pack("<Q", 1) + b"t"
+        + struct.pack("<IIQ", 9, 8, 1) + struct.pack("<Q", 2**63) + b"tail"
+    )
+    with pytest.raises(ValueError):
+        _gguf(long_string)
+
+
+def test_gguf_metadata_is_parsed_once_until_the_file_changes(tmp_path):
+    import model_policy
+
+    model_policy._read_gguf.cache_clear()
+    model = _gguf_with_vocabulary(tmp_path / "m.gguf", [b"a"])
+    model_policy._gguf(model)["general.architecture"] = "edited by a caller"
+    assert model_policy._gguf(model)["general.architecture"] == "fixture"
+    assert model_policy._read_gguf.cache_info().misses == 1
+
+    _gguf_with_vocabulary(model, [b"a", b"b"])
+    model_policy._gguf(model)
+    assert model_policy._read_gguf.cache_info().misses == 2

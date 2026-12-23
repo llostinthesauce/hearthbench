@@ -10,10 +10,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mmap
 import os
 import re
 import struct
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +111,13 @@ def match_family(path: Path, backend: str, catalog: dict[str, Any]) -> dict[str,
 
 
 def _gguf(path: Path, *, include_template: bool = False) -> dict[str, Any]:
+    """Return GGUF metadata, parsing an unchanged file once per process."""
+    stat = path.stat()
+    return dict(_read_gguf(path, include_template, (stat.st_size, stat.st_mtime_ns, stat.st_ino)))
+
+
+@lru_cache(maxsize=64)
+def _read_gguf(path: Path, include_template: bool, _version: tuple[int, ...]) -> dict[str, Any]:
     """Read only GGUF v2/v3 metadata; skip tokenizer arrays and all tensors.
 
     Bounded lengths and recursion reject malformed files rather than allocating
@@ -149,6 +158,20 @@ def _gguf(path: Path, *, include_template: bool = False) -> dict[str, Any]:
                 return read(n).decode("utf-8")
             file.seek(n, 1)
 
+        def skip_strings(count):
+            # Vocabularies hold several hundred thousand strings. Walk their
+            # lengths in memory: one file call each made every lookup take seconds.
+            unpack = struct.Struct("<Q").unpack_from
+            position = file.tell()
+            with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                for _ in range(count):
+                    if position + 8 > size:
+                        raise ValueError("truncated GGUF array")
+                    position += 8 + unpack(data, position)[0]
+            if position > size:
+                raise ValueError("invalid GGUF string length")
+            file.seek(position)
+
         def value(kind, keep, depth=0):
             if kind in formats:
                 if keep:
@@ -168,6 +191,8 @@ def _gguf(path: Path, *, include_template: bool = False) -> dict[str, Any]:
                     if n > size - file.tell():
                         raise ValueError("truncated GGUF array")
                     file.seek(n, 1)
+                elif element == 8:
+                    skip_strings(count)
                 else:
                     for _ in range(count):
                         value(element, False, depth + 1)
