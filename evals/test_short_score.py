@@ -505,8 +505,17 @@ class FakeClient:
         return Response(text='{"sales": 1}', finish_reason="stop", latency_s=1.0, completion_tokens=10, prompt_tokens=10)
 
 
+def shown_prompt(render):
+    """A stand-in for llama.cpp's page that shows the prompt it would build."""
+    def request(method, url, json=None, **_):
+        assert (method, url) == ("POST", "http://127.0.0.1:18088/apply-template")
+        return nullcontext(Namespace(raise_for_status=lambda: None, json=lambda: {"prompt": render(json)}))
+    return request
+
+
 @pytest.fixture
 def bench(monkeypatch, tmp_path):
+    monkeypatch.setattr(short.service, "local_request", shown_prompt(lambda body: str(body["chat_template_kwargs"])))
     target = bench_work.Route("llamacpp", "/m/model.gguf", "model.gguf", 65536, 32768, 18088)
     monkeypatch.setattr(bench_work, "route", lambda *_: target)
     monkeypatch.setattr(bench_work, "credentials", lambda *_: ("", ""))
@@ -551,6 +560,15 @@ def test_resuming_asks_only_what_is_missing(bench, tmp_path):
     assert {level: result["rounds"] for level, result in results.items()} == {"off": 2, "on": 2}
     rows = stored(tmp_path)
     assert len(rows) == 48 == len({(row["level"], row["kind"], row["round"]) for row in rows})
+
+
+def test_a_server_that_ignores_the_level_is_asked_nothing(bench, tmp_path, monkeypatch):
+    monkeypatch.setattr(short.service, "local_request", shown_prompt(lambda body: "always the same"))
+    with pytest.raises(SystemExit):
+        bench(rounds=1)
+    (session,) = json.loads((tmp_path / "run/manifest.json").read_text())["sessions"]
+    assert session["status"] == "startup_failed" and "same prompt for off and on" in session["failure"]
+    assert not (tmp_path / "run/run-1.jsonl").exists()
 
 
 def test_off_means_off(bench, tmp_path, monkeypatch):

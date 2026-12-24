@@ -93,6 +93,29 @@ def set_thinking(client, model: str, level: str) -> None:
     client.extra = {name: sampling[name] for name in SAMPLING if name in sampling}
 
 
+def check_levels(client, target, model: str, levels: list[str]) -> None:
+    """Stop before asking anything if the server would treat two levels the same.
+
+    llama.cpp can show the prompt it would build. oMLX can't, so there the amount of
+    thinking at each level is the sign to look at.
+    """
+    if target.backend != "llamacpp":
+        return
+    seen = {}
+    for level in levels:
+        thinking, effort = levels_of(model)[level]
+        chosen = {"enable_thinking": thinking, **({"reasoning_effort": effort} if effort else {})}
+        with service.local_request(
+            "POST", target.url.removesuffix("/v1") + "/apply-template", timeout=30, allow_redirects=False,
+            json={"messages": [{"role": "user", "content": "Hi"}], **chosen, "chat_template_kwargs": chosen},
+        ) as response:
+            response.raise_for_status()
+            prompt = response.json()["prompt"]
+        if prompt in seen:
+            raise RuntimeError(f"The server builds the same prompt for {seen[prompt]} and {level}, so it's ignoring the level")
+        seen[prompt] = level
+
+
 @contextmanager
 def unlocked(target, config: dict, config_path: Path):
     """The command for a server that lets each request pick the thinking level.
@@ -308,6 +331,7 @@ def run(args, config: dict) -> None:
               service.owned_server(command, target.url, {"Authorization": f"Bearer {key}"} if key else {}, log,
                                    model=target.model, startup_timeout=300) as pid):
             client = bench_work.VerifiedClient(target, pid, key, TIMEOUT_S, REPLY_TOKENS)
+            check_levels(client, target, build, levels)
             session["status"] = "running"
             save()
             failures, began = 0, time.monotonic()
