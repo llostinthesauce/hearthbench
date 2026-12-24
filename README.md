@@ -117,6 +117,10 @@ The Hearthbench score is out of 100, where 100 means full marks on 174 fixed tas
 
 | Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B, MLX 4-bit | **95 ± 6** | 96% | 100% | 96% | 94% | 87% | 33 | 1 h 38 min | Dec 24, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | **86 ± 7** | 98% | 80% | 86% | 67% | 93% | 58 | 46 min | Dec 24, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | **85 ± 6** | 80% | 100% | 75% | 67% | 100% | 11 | 6 h 46 min | Dec 24, 2026 |
+| Gemma 4 12B, GGUF QAT Q4_0 | **80 ± 7** | 85% | 80% | 78% | 67% | 88% | 28 | 4 h 25 min | Dec 24, 2026 |
 | Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
 
 The older runs below used only some of those tasks, so they don't have a score:
@@ -137,6 +141,14 @@ The older runs below used only some of those tasks, so they don't have a score:
 - **First answer** is how long the model reasoned before its reply started, on a 1,000-token prompt.
 
 Every model runs at its highest reasoning setting.
+
+What the scored runs show:
+
+- **Muse has the top score, but not a proven win.** It's clearly ahead of both Gemmas. Its range still overlaps both Qwens.
+- **Qwen4 is the quickest by far.** It finished all 174 tasks in 46 minutes. Qwen3.8 scored about the same and took almost seven hours.
+- **Qwen3.8 loses points for double-checking.** It solved every hard problem. But in ten tool workflows it did every step, then read the record once more, which this version counts as a fail.
+- **Gemma 4 12B is good at single tool calls and weak at longer jobs.** It got all 23 tool calls right and 3 of 8 agent tasks.
+- **The grading code is a little harsh.** An AI model reviewed every answer the top four lost points on. It found four to six right answers per model marked wrong, worth about a point each. Fixing them wouldn't change the order.
 
 What I took from the December 19 runs:
 

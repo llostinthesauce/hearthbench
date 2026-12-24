@@ -8,6 +8,10 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 
 | Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B, MLX 4-bit | **95 ± 6** | 96% | 100% | 96% | 94% | 87% | 33 | 1 h 38 min | Dec 24, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | **86 ± 7** | 98% | 80% | 86% | 67% | 93% | 58 | 46 min | Dec 24, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | **85 ± 6** | 80% | 100% | 75% | 67% | 100% | 11 | 6 h 46 min | Dec 24, 2026 |
+| Gemma 4 12B, GGUF QAT Q4_0 | **80 ± 7** | 85% | 80% | 78% | 67% | 88% | 28 | 4 h 25 min | Dec 24, 2026 |
 | Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
 
 100 means full marks on 174 fixed tasks: everyday work 25%, hard problems 25%, tools and agents 20%, challenge questions 15%, basics 15%. The ± is a rough 95% range that comes from having so few tasks, so treat scores whose ranges overlap as a tie. Speed doesn't count towards the score. [How it works](SCORE.md).
@@ -16,26 +20,30 @@ How each run went. A reply cut off by the 32,768-token limit counts as wrong, an
 
 | Model | Build | Runtime | Thinking | Context | Tested | Score | Cut off | Refused | Wrong format | Median task | Tokens written | Output tok/s | First token |
 |---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B | MLX 4-bit | oMLX 0.8.7 | XHigh | 256K | Dec 24, 2026 | 95 ± 6 | 0 | 0 | 0 | 16.5 s | 261,671 | 33.3 | 2.46 s |
+| Qwen4 35B A3B | MLX oQ6e with MTP | oMLX 0.8.7 | XHigh | 192K | Dec 24, 2026 | 86 ± 7 | 0 | 0 | 13 | 5.2 s | 225,232 | 58.2 | 0.75 s |
+| Qwen3.8 27B | GGUF Q5_K_M | llama.cpp 1.1.1 | XHigh | 256K | Dec 24, 2026 | 85 ± 6 | 2 | 0 | 2 | 37.6 s | 300,746 | 11.3 | 3.16 s |
+| Gemma 4 12B | GGUF QAT Q4_0 | llama.cpp 1.1.1 | on | 256K | Dec 24, 2026 | 80 ± 7 | 2 | 0 | 37 | 26.5 s | 410,768 | 27.7 | 1.42 s |
 | Gemma 4 E4B | MLX 4-bit | mlx_vlm 0.8.4 | on | 64K | Dec 23, 2026 | 62 ± 8 | 0 | 0 | 23 | 14.7 s | 222,278 | 41.2 | 0.36 s |
 
 Every part, with its weight:
 
-| Part | Weight | Gemma 4 E4B, MLX 4-bit |
-|---|---:|---:|
-| Everyday work | 25 | 72% |
-| Hard problems | 25 | 5/15 |
-| Agent tasks | 7 | 3/8 |
-| Tool workflows | 5 | 5/5 |
-| Tool calls | 3 | 20/23 |
-| Same questions, no tools | 3 | 4/5 |
-| Call format | 2 | 3/3 |
-| Challenge questions | 15 | 9/18 |
-| Reasoning | 3 | 13/14 |
-| Grounding | 3 | 10/12 |
-| Long context | 3 | 5/6 |
-| Instructions | 2 | 11/12 |
-| Find a fact | 2 | 15/15 |
-| Same answer twice | 2 | 4/4 |
+| Part | Weight | Muse Glimmer 1.5 30B, MLX 4-bit | Qwen4 35B A3B, MLX oQ6e with MTP | Qwen3.8 27B, GGUF Q5_K_M | Gemma 4 12B, GGUF QAT Q4_0 | Gemma 4 E4B, MLX 4-bit |
+|---|---:|---:|---:|---:|---:|---:|
+| Everyday work | 25 | 96% | 98% | 80% | 85% | 72% |
+| Hard problems | 25 | 15/15 | 12/15 | 15/15 | 12/15 | 5/15 |
+| Agent tasks | 7 | 7/8 | 6/8 | 7/8 | 3/8 | 3/8 |
+| Tool workflows | 5 | 5/5 | 4/5 | 1/5 | 5/5 | 5/5 |
+| Tool calls | 3 | 23/23 | 23/23 | 22/23 | 23/23 | 20/23 |
+| Same questions, no tools | 3 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 |
+| Call format | 2 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| Challenge questions | 15 | 17/18 | 12/18 | 12/18 | 12/18 | 9/18 |
+| Reasoning | 3 | 14/14 | 14/14 | 14/14 | 14/14 | 13/14 |
+| Grounding | 3 | 12/12 | 8/12 | 12/12 | 11/12 | 10/12 |
+| Long context | 3 | 6/6 | 6/6 | 6/6 | 6/6 | 5/6 |
+| Instructions | 2 | 12/12 | 12/12 | 12/12 | 12/12 | 11/12 |
+| Find a fact | 2 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 |
+| Same answer twice | 2 | 0/4 | 4/4 | 4/4 | 1/4 | 4/4 |
 
 ## Recent models
 
@@ -289,7 +297,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 
 | Model | Build | Weights | Source | First tested | Last tested |
 |---|---|---|---|---|---|
-| Gemma 4 12B | GGUF QAT Q4_0 | 7.0 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-12B-it-QAT-GGUF) | Nov 13, 2026 | Nov 13, 2026 |
+| Gemma 4 12B | GGUF QAT Q4_0 | 7.0 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-12B-it-QAT-GGUF) | Nov 13, 2026 | Dec 24, 2026 |
 | Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | 14.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF) | Jun 13, 2026 | Jul 28, 2026 |
 | Gemma 4 26B A4B | GGUF UD-Q4_K_M | 16.9 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apr 27, 2026 | May 8, 2026 |
 | Gemma 4 26B A4B | GGUF UD-Q6_K | 23.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apr 27, 2026 | May 6, 2026 |
@@ -302,7 +310,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Granite 4.0 H Tiny | GGUF Q4_K_M | 4.2 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | Apr 27, 2026 | May 8, 2026 |
 | Granite 4.0 H Tiny | GGUF Q6_K | 5.7 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | May 6, 2026 | May 6, 2026 |
 | Granite 4.0 H Tiny | MLX 4-bit | 3.9 GB | [mlx-community](https://huggingface.co/mlx-community/granite-4.0-h-tiny-4bit) | May 6, 2026 | May 8, 2026 |
-| Muse Glimmer 1.5 30B | MLX 4-bit | 19.5 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit) | Dec 19, 2026 | Dec 19, 2026 |
+| Muse Glimmer 1.5 30B | MLX 4-bit | 19.5 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit) | Dec 19, 2026 | Dec 24, 2026 |
 | Muse Glimmer 30B | GGUF Q4_K_M | 16.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Muse-Glimmer-30B-GGUF) | Sep 13, 2026 | Nov 13, 2026 |
 | Muse Glimmer 30B | MLX 4-bit | 19.4 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-30B-4bit) | Aug 13, 2026 | Aug 13, 2026 |
 | NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 50.0 GB | [mlx-community](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ3e-mtp) | Dec 18, 2026 | Dec 19, 2026 |
@@ -316,7 +324,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3.6 35B A3B | GGUF UD-Q6_K | 29.3 GB | [unsloth](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) | Apr 27, 2026 | May 7, 2026 |
 | Qwen3.6 35B A3B | MLX 4-bit | 20.4 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit) | Aug 13, 2026 | Aug 13, 2026 |
 | Qwen3.8 27B | GGUF Q4_K_M | 17.4 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF), [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-GGUF) | Sep 13, 2026 | Sep 19, 2026 |
-| Qwen3.8 27B | GGUF Q5_K_M | 20.9 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF) | Sep 19, 2026 | Dec 19, 2026 |
+| Qwen3.8 27B | GGUF Q5_K_M | 20.9 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF) | Sep 19, 2026 | Dec 24, 2026 |
 | Qwen3.8 27B | GGUF Q6_K | 23.9 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF) | Sep 19, 2026 | Sep 19, 2026 |
 | Qwen3.8 27B | MLX 4-bit | 16.1 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-MLX-4bit) | Sep 5, 2026 | Sep 19, 2026 |
 | Qwen3.8 27B | MLX 5-bit | 19.4 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-MLX-5bit) | Sep 19, 2026 | Sep 19, 2026 |
@@ -324,7 +332,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3.8 27B | MLX 8-bit | 29.5 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-MLX-8bit) | Sep 5, 2026 | Sep 19, 2026 |
 | Qwen3.8 27B | MLX oQ4 | 16.7 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.8-27B-oQ4) | Sep 19, 2026 | Nov 13, 2026 |
 | Qwen4 35B A3B | GGUF Q4_K_M | 36.0 GB | [ggml-org](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) | Dec 4, 2026 | Dec 11, 2026 |
-| Qwen4 35B A3B | MLX oQ6e with MTP | 48.7 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ6e-mtp) | Dec 5, 2026 | Dec 19, 2026 |
+| Qwen4 35B A3B | MLX oQ6e with MTP | 48.7 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ6e-mtp) | Dec 5, 2026 | Dec 24, 2026 |
 
 ## What isn't here
 
