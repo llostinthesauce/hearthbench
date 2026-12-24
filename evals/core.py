@@ -209,6 +209,7 @@ class EvalClient:
         self.api_key = api_key
         self.timeout = timeout
         self.server_sampling = server_sampling
+        self.extra: Dict[str, Any] = {}  # more request fields, such as a mode's own sampling
         self._open = opener or urllib.request.urlopen
         self.reasoning_effort = required_reasoning_effort(model) or reasoning_effort
         self.enable_thinking = (enable_thinking if self.reasoning_effort is None
@@ -259,6 +260,7 @@ class EvalClient:
         if self.reasoning_effort is not None:
             payload["reasoning_effort"] = self.reasoning_effort
             payload["chat_template_kwargs"]["reasoning_effort"] = self.reasoning_effort
+        payload.update(self.extra)
         body = json.dumps(payload).encode()
         request = urllib.request.Request(
             f"{self.api_base}/chat/completions", data=body, method="POST", headers=self._headers()

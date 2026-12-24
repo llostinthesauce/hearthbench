@@ -74,6 +74,8 @@ THINKING_OVERRIDE=""
 REASONING_EFFORT_OVERRIDE=""
 FATAL_WORKER=0
 ALLOW_UNPATCHED=0
+REQUEST_THINKING=0
+OMLX_BASE_OVERRIDE=""
 EMBEDDING=0
 MODEL_ARG=""
 LLAMA_BINARY_OVERRIDE="${MODEL_SERVER_BINARY:-}"
@@ -118,6 +120,9 @@ usage() {
     echo "                 Qwen4 and stock Qwen3.8-27B always use thinking on with xhigh effort."
     echo "                 Both must be flags, not environment variables: the registry"
     echo "                 resolution step assigns MODEL_ENABLE_THINKING and would clobber them."
+    echo " --request-thinking  let each request choose, even for those two. For score tests: it"
+    echo "                 serves the model's own chat template without the lock (llama.cpp)."
+    echo " --omlx-base-path D  oMLX settings folder to use for this launch instead of the usual one."
     echo ""
     echo "Aliases come from configs/models.local.json."
     echo "Create it with:"
@@ -197,6 +202,14 @@ while [[ $# -gt 0 ]]; do
             REASONING_EFFORT_OVERRIDE="$2"
             shift 2
             ;;
+        --request-thinking)
+            REQUEST_THINKING=1
+            shift
+            ;;
+        --omlx-base-path)
+            OMLX_BASE_OVERRIDE="$2"
+            shift 2
+            ;;
         ''|*[!0-9]*)
             echo "ERROR: Unknown argument: $1"
             usage
@@ -214,12 +227,18 @@ launch_server() {
     exec "$PYTHON_BIN" scripts/serving_lifecycle.py "$BACKEND" "$PORT"         "$LOCAL_LMSTUDIO_PORT" "$REPLACE_MANAGED" "$@"
 }
 
+if [[ -n "$OMLX_BASE_OVERRIDE" && "$BACKEND" != "omlx" ]]; then
+    echo "ERROR: --omlx-base-path only applies to --backend omlx." >&2
+    exit 1
+fi
+
 if [[ "$BACKEND" == "omlx" ]]; then
+    LOCAL_OMLX_BASE_PATH="${OMLX_BASE_OVERRIDE:-$LOCAL_OMLX_BASE_PATH}"
     if [[ -n "$MODEL_ARG" ]]; then
         echo "ERROR: oMLX serves its configured catalog. Start it without a model and choose the model in the client." >&2
         exit 1
     fi
-    if [[ "$FORCE_NO_MTP$FATAL_WORKER$ALLOW_UNPATCHED$EMBEDDING" != "0000" ||
+    if [[ "$FORCE_NO_MTP$FATAL_WORKER$ALLOW_UNPATCHED$EMBEDDING$REQUEST_THINKING" != "00000" ||
           -n "$CTX_OVERRIDE$KV_BITS_OVERRIDE$KV_SCHEME_OVERRIDE$KV_TYPE_OVERRIDE$DRAFT_MODEL_OVERRIDE$DRAFT_KIND_OVERRIDE$THINKING_OVERRIDE$REASONING_EFFORT_OVERRIDE" ]]; then
         echo "ERROR: Configure oMLX model settings in its app or model_settings.json. Use request settings for thinking overrides." >&2
         exit 1
@@ -433,7 +452,7 @@ case "$BACKEND" in
         # model emit garbage ("9b 9b 9b…"). A pinned template is the embedded
         # one with the required reasoning inputs set before rendering.
         EXTRA_ARGS=()
-        if [[ -n "$REQUIRED_EFFORT" && "$EMBEDDING" != "1" ]]; then
+        if [[ -n "$REQUIRED_EFFORT" && "$EMBEDDING" != "1" && "$REQUEST_THINKING" != "1" ]]; then
             EXTRA_ARGS=("--chat-template-file" "$PINNED_TEMPLATE")
         elif [[ -n "${MODEL_CHAT_TEMPLATE:-}" ]]; then
             TEMPLATE_LC="$(printf '%s' "$MODEL_CHAT_TEMPLATE" | tr '[:upper:]' '[:lower:]')"

@@ -690,8 +690,9 @@ examples:
     bp.add_argument("--quick", action="store_true", help="One task from each part of the score, to check the setup. Never scored")
     bp.add_argument("--resume", type=Path, metavar="DIR", help="Finish a score run that stopped or had failed requests")
     bp.add_argument("--draft", action="store_true", help="Run the short draft of score version 2 instead. Not on the results page yet")
-    bp.add_argument("--rounds", type=int, choices=(1, 2, 3), help="Draft score: questions of each kind (default 2)")
-    bp.add_argument("--thinking", help="Draft score: on, off, or a level the model supports (default: its highest)")
+    bp.add_argument("--rounds", type=int, choices=(1, 2, 3), help="Draft score: questions of each kind, at each thinking level (default 3)")
+    bp.add_argument("--thinking", metavar="LEVELS",
+                    help="Draft score: all, or a comma-separated list such as off,low (default: all the model has)")
     bp.add_argument("--minutes", type=float, help="Draft score: ask no new questions after this long. Resume to finish")
     bp.add_argument("--fetch", action="store_true", help="Allow missing challenge JSON samples to be cached")
     bp.add_argument("--compare", help="Second local model for paired work (e.g. qwen4 for GGUF)")

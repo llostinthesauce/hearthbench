@@ -1,20 +1,24 @@
-"""The short score: twelve kinds of question, asked one, two or three times each.
+"""The short score: twelve kinds of question, asked up to three times each, at every thinking level.
 
 This is a draft of score version 2. No model has run it yet, so the questions can still
 change, nothing is frozen and the results page leaves these runs out.
 
 A round asks one question of every kind. Later rounds use new numbers, so they narrow the
-margin without asking anything twice. Every kind is worth the same.
+margin without asking anything twice. Every kind is worth the same. Each thinking level gets
+the same questions and its own score.
 """
 from __future__ import annotations
 
 import inspect
 import json
 import os
+import re
 import statistics
 import subprocess
+import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
 from math import sqrt
@@ -22,7 +26,6 @@ from pathlib import Path
 
 import bench_score
 import bench_work
-import daily_model
 import model_policy
 from requests import RequestException
 
@@ -31,8 +34,7 @@ service = bench_work.service
 VERSION = "v2 draft"
 SUITE = "short-draft"
 SEED = "short-1"
-ROUNDS = 2  # one is only a first look
-MOST_ROUNDS = 3
+ROUNDS = 3  # one is only a first look
 REPLY_TOKENS = 16384  # per reply, thinking included
 CONTEXT_TOKENS = 49152  # the long document plus a full reply
 TIMEOUT_S = 2400  # long enough to use the whole reply limit at 7 tokens a second
@@ -53,31 +55,67 @@ AGENTS = ("agent_local_config_recovery", "agent_doc_provenance", "agent_multi_fi
 
 # -- thinking ----------------------------------------------------------------
 
+# Level: (enable_thinking, reasoning_effort) to send. From each model card and chat template,
+# lowest first. The templates raise an error on any level that isn't theirs.
+LEVELS = (
+    (r"qwen4", {"off": (False, "off"), "low": (True, "low"), "high": (True, "high"), "xhigh": (True, "xhigh")}),
+    (r"qwen3[._]8-27b", {"off": (False, None), "low": (True, "low"), "medium": (True, "medium"),
+                         "xhigh": (True, "xhigh")}),
+    (r"muse-glimmer-1[._]5", {level: (True, level) for level in ("low", "medium", "high", "xhigh")}),
+)
+SWITCH = {"off": (False, None), "on": (True, None)}  # everything else, such as Gemma 4
+# These cards ask for other sampling with thinking off. The server already uses the thinking settings.
+OFF_SAMPLING = ((r"qwen4", "qwen4_nonthinking_card"), (r"qwen3[._]8-27b", "qwen38_nonthinking_card"))
+SAMPLING = ("temperature", "top_p", "top_k", "min_p", "presence_penalty")
 
-def thinking_levels(model: str) -> tuple[str, ...]:
-    """The settings this model can really be tested at, highest last.
 
-    A catalogued model has its level fixed by the server or its template, so asking for
-    another would only mislabel the run. The rest have thinking on or off.
+def _match(table, model: str):
+    return next((value for pattern, value in table if re.match(pattern, model, re.I)), None)
+
+
+def levels_of(model: str) -> dict[str, tuple]:
+    return _match(LEVELS, model) or SWITCH
+
+
+def pick_levels(model: str, wanted: str | None) -> list[str]:
+    """Every level the model has, or the ones asked for, lowest first."""
+    have = list(levels_of(model))
+    asked = have if wanted in (None, "all") else [level.strip() for level in wanted.split(",")]
+    if missing := [level for level in asked if level not in have]:
+        raise SystemExit(f"{model} has no thinking level called {', '.join(missing)}. It has: {', '.join(have)}.")
+    return [level for level in have if level in asked]
+
+
+def set_thinking(client, model: str, level: str) -> None:
+    client.enable_thinking, client.reasoning_effort = levels_of(model)[level]
+    recipe = _match(OFF_SAMPLING, model) if level == "off" else None
+    sampling = model_policy.load_catalog()["sampling_recipes"][recipe]["sampling"] if recipe else {}
+    client.extra = {name: sampling[name] for name in SAMPLING if name in sampling}
+
+
+@contextmanager
+def unlocked(target, config: dict, config_path: Path):
+    """The command for a server that lets each request pick the thinking level.
+
+    Everyday serving can hold a model at one level. A test server doesn't, and nothing about
+    everyday serving changes: oMLX gets a private copy of its settings, deleted afterwards.
     """
-    spec = daily_model.CATALOG.get(model)
-    fixed = spec.levels if spec else tuple(filter(None, [model_policy.required_reasoning_effort(model)]))
-    return fixed or ("off", "on")
-
-
-def pick_thinking(model: str, wanted: str | None) -> str:
-    levels = thinking_levels(model)
-    if wanted in (None, *levels):
-        return wanted or levels[-1]
-    raise SystemExit(f"{model} can't be tested with thinking at {wanted}. On this machine it only runs at: "
-                     f"{', '.join(levels)}.")
-
-
-def set_thinking(client, level: str) -> None:
-    if level in ("on", "off"):
-        client.enable_thinking, client.reasoning_effort = level == "on", None
-    else:
-        client.enable_thinking, client.reasoning_effort = True, level
+    command = target.command(config_path)
+    if target.backend != "omlx":
+        yield [*command, "--request-thinking"]
+        return
+    base = Path(config["serving"]["omlx"]["base_path"])
+    settings = json.loads((base / "settings.json").read_text())
+    models = json.loads((base / "model_settings.json").read_text())
+    models["models"][target.artifact].pop("forced_ct_kwargs", None)
+    where = settings.setdefault("model", {})
+    if not where.get("model_dirs") and not where.get("model_dir"):
+        where["model_dir"] = str(base / "models")
+    with tempfile.TemporaryDirectory(prefix="hearthbench-") as folder:  # only this user can open it
+        for name, data in (("settings.json", settings), ("model_settings.json", models)):
+            with os.fdopen(os.open(Path(folder) / name, os.O_WRONLY | os.O_CREAT, 0o600), "w") as handle:
+                json.dump(data, handle)
+        yield [*command, "--omlx-base-path", folder]
 
 
 # -- asking ------------------------------------------------------------------
@@ -136,7 +174,7 @@ def ask(client, kind: str, number: int, level: str) -> dict:
     thought = sum(turn["reasoning_chars"] for turn in client.calls)
     if level == "off" and thought:
         raise RuntimeError("The server kept thinking after being told not to, so this wouldn't be a fair \"off\" run")
-    return dict(kind=kind, round=number, id=name, status=status, checks=checks,
+    return dict(level=level, kind=kind, round=number, id=name, status=status, checks=checks,
                 credit=statistics.mean(map(float, checks.values())) if status == "ok" else 0.0,
                 answer=result.text, detail=result.error[:200] or detail, finish=result.finish_reason,
                 seconds=round(result.latency_s, 3), generated=result.completion_tokens,
@@ -147,12 +185,12 @@ def ask(client, kind: str, number: int, level: str) -> dict:
 
 
 def summarize(rows: list[dict]) -> dict:
-    """The score over every finished round. A round with a gap doesn't count yet."""
+    """One level's score over every finished round. A round with a gap doesn't count yet."""
     done = {}
     for row in rows:
         if row["status"] in bench_score.score.FINISHED:
             done.setdefault((row["kind"], row["round"]), row)
-    rounds = [number for number in range(MOST_ROUNDS) if all((kind, number) in done for kind in KINDS)]
+    rounds = [number for number in range(ROUNDS) if all((kind, number) in done for kind in KINDS)]
     kept = [done[kind, number] for kind in KINDS for number in rounds]
     shares = {kind: statistics.mean(done[kind, number]["credit"] for number in rounds) for kind in KINDS} if rounds else {}
     margin = None
@@ -169,23 +207,33 @@ def summarize(rows: list[dict]) -> dict:
         groups={group: statistics.mean(shares[kind] for kind in kinds) for group, kinds in GROUPS.items()} if rounds else {},
         cut_off=sum(row["status"] == "truncated" for row in done.values()),
         refused=sum(row["status"] == "refused" for row in done.values()),
-        thought=any(row["thinking_chars"] for row in rows),
+        thinking=sum(row["thinking_chars"] for row in rows) / len(rows) if rows else 0,
         seconds=seconds, generated=written, tokens_per_second=written / seconds if seconds else None)
 
 
-def describe(result: dict, name: str, level: str) -> str:
-    if not result["rounds"]:
-        return f"No score yet: {result['asked']} of the {len(KINDS)} questions in the first round are answered."
-    give = f", give or take {result['margin']:.0f}" if result["margin"] else " after one round, which is only a first look"
-    lines = [f"Short score ({VERSION}): {result['score']:.0f} out of 100{give}", f"{name}, thinking {level}", ""]
+def describe(results: dict[str, dict], name: str) -> str:
+    """Every level side by side."""
+    def row(title, cell):
+        return f"  {title:<24}" + "".join(f"{cell(result):>10}" for result in results.values())
+
+    def scored(cell):
+        return lambda result: cell(result) if result["rounds"] else "-"
+
+    lines = [f"Short score ({VERSION}) for {name}", "", f"  {'Thinking':<24}" + "".join(f"{level:>10}" for level in results),
+             row("Score", scored(lambda r: f"{r['score']:.0f}")),
+             row("Give or take", lambda r: f"{r['margin']:.0f}" if r["margin"] else "-"),
+             row("Rounds finished", lambda r: r["rounds"]), ""]
     for group, kinds in GROUPS.items():
-        lines.append(f"  {group:<24}{result['groups'][group]:>5.0%}")
-        lines += [f"    {title:<22}{result['kinds'][kind]:>5.0%}" for kind, title in kinds.items()]
-    lines += ["", f"  Cut off: {result['cut_off']}   Refused by the server: {result['refused']}",
-              f"  Time: {result['seconds'] / 60:.0f} min   Tokens written: {result['generated']:,}   "
-              f"Tokens a second, with reading: {result['tokens_per_second'] or 0:.0f}"]
-    if level != "off" and not result["thought"]:
-        lines.append("  The server never reported any thinking, so check that this model can think.")
+        lines.append(row(group, scored(lambda r, group=group: f"{r['groups'][group]:.0%}")))
+        lines += [row("  " + title, scored(lambda r, kind=kind: f"{r['kinds'][kind]:.0%}")) for kind, title in kinds.items()]
+    lines += ["", row("Minutes", lambda r: f"{r['seconds'] / 60:.0f}"),
+              row("Tokens a second", lambda r: f"{r['tokens_per_second'] or 0:.0f}"),
+              row("Thinking per question", lambda r: f"{r['thinking']:,.0f}"), row("Cut off", lambda r: r["cut_off"]),
+              row("Refused", lambda r: r["refused"]), "", "  Thinking is in characters. Tokens a second include reading the prompt."]
+    if any(level != "off" and result["asked"] and not result["thinking"] for level, result in results.items()):
+        lines.append("  A level showed no thinking at all, so check that the server passes the setting on.")
+    if any(result["rounds"] == 1 for result in results.values()):
+        lines.append("  One round is only a first look.")
     return "\n".join(lines)
 
 
@@ -196,7 +244,7 @@ def fingerprint() -> str:
 
     code = [Path(module.__file__).read_text() for module in (short_tests, niah, local_tasks, runner, tasks, workspace)]
     code += [inspect.getsource(item) for item in (use_tools, ask, set_thinking)]
-    return sha256("\n".join([*code, SEED, str(REPLY_TOKENS), *AGENTS]).encode()).hexdigest()
+    return sha256("\n".join([*code, SEED, str(REPLY_TOKENS), *AGENTS, repr((LEVELS, OFF_SAMPLING))]).encode()).hexdigest()
 
 
 # -- running -----------------------------------------------------------------
@@ -212,17 +260,24 @@ def run(args, config: dict) -> None:
     if target.context < CONTEXT_TOKENS or target.output < REPLY_TOKENS:
         raise SystemExit(f"{target.name} is set up for {target.context:,} tokens of context and {target.output:,} per "
                          f"reply. The short score needs {CONTEXT_TOKENS:,} and {REPLY_TOKENS:,}.")
-    level = pick_thinking(target.model, args.thinking or (manifest or {}).get("thinking"))
+    build = Path(target.artifact).name
+    # Resuming with another level adds it to the run.
+    already = (manifest or {}).get("levels", [])
+    levels = pick_levels(build, ",".join([*already, args.thinking]) if already and args.thinking not in (None, "all")
+                         else args.thinking or ",".join(already) or None)
     rounds = args.rounds or (manifest or {}).get("rounds") or ROUNDS
     software = service.runtime_provenance()
-    setup = dict(model=target.name, thinking=level, runtime=bench_score.runtime_of(target, config, software),
+    setup = dict(model=target.name, runtime=bench_score.runtime_of(target, config, software),
                  fingerprint=fingerprint())
     if manifest and (changed := [name for name in setup if manifest[name] != setup[name]]):
         raise SystemExit("Can't resume, because this has changed since the run started: " + ", ".join(changed))
     rows = bench_score.load_rows(output / "run-1.jsonl") if output else []
-    answered = {(row["kind"], row["round"]) for row in rows if row["status"] in bench_score.score.FINISHED}
-    todo = [(kind, number) for number in range(rounds) for kind in KINDS if (kind, number) not in answered]
-    print(f"Short score ({VERSION}) · {target.name} · thinking {level} · {len(todo)} of {rounds * len(KINDS)} "
+    answered = {(row["level"], row["kind"], row["round"]) for row in rows if row["status"] in bench_score.score.FINISHED}
+    # A whole round at every level before the next round, so stopping early still compares them fairly.
+    todo = [item for number in range(rounds) for level in levels for kind in KINDS
+            if (item := (level, kind, number)) not in answered]
+    planned = rounds * len(levels) * len(KINDS)
+    print(f"Short score ({VERSION}) · {target.name} · thinking {', '.join(levels)} · {len(todo)} of {planned} "
           "questions to ask", flush=True)
     if args.dry_run:
         for group, kinds in GROUPS.items():
@@ -235,7 +290,7 @@ def run(args, config: dict) -> None:
         output.mkdir(parents=True, mode=0o700, exist_ok=False)
         manifest = dict(suite=SUITE, version=VERSION, selector=args.model, **setup, software=software, seed=SEED,
                         context=target.context, output=REPLY_TOKENS, timeout=TIMEOUT_S, sessions=[])
-    manifest["rounds"] = rounds
+    manifest.update(rounds=rounds, levels=levels)
     session = dict(started=datetime.now().isoformat(timespec="seconds"), status="starting")
     manifest["sessions"].append(session)
     print(output, flush=True)
@@ -249,26 +304,26 @@ def run(args, config: dict) -> None:
     try:
         key, _ = bench_work.credentials(config, target)
         log = Path(os.devnull) if key else output / f"server-{len(manifest['sessions'])}.log"
-        with service.owned_server(target.command(args.config), target.url,
-                                  {"Authorization": f"Bearer {key}"} if key else {}, log, model=target.model,
-                                  startup_timeout=300) as pid:
+        with (unlocked(target, config, args.config) as command,
+              service.owned_server(command, target.url, {"Authorization": f"Bearer {key}"} if key else {}, log,
+                                   model=target.model, startup_timeout=300) as pid):
             client = bench_work.VerifiedClient(target, pid, key, TIMEOUT_S, REPLY_TOKENS)
-            set_thinking(client, level)
             session["status"] = "running"
             save()
             failures, began = 0, time.monotonic()
             with (output / "run-1.jsonl").open("a") as handle:
-                for index, (kind, number) in enumerate(todo, 1):
+                for index, (level, kind, number) in enumerate(todo, 1):
                     if args.minutes and time.monotonic() - began >= args.minutes * 60:
                         session["status"] = "out of time"
                         break
+                    set_thinking(client, build, level)
                     row = ask(client, kind, number, level)
                     if row["status"] == "refused":  # make sure before counting it as wrong
                         row = ask(client, kind, number, level)
                     row.update(model=target.name, at=datetime.now().isoformat(timespec="seconds"))
                     handle.write(json.dumps(row, ensure_ascii=False) + "\n")
                     handle.flush()
-                    print(f"  {index}/{len(todo)} round {number + 1} {KINDS[kind].lower()} · "
+                    print(f"  {index}/{len(todo)} round {number + 1} · {level} · {KINDS[kind].lower()} · "
                           f"{row['credit']:.2f}{'' if row['status'] == 'ok' else ' ' + row['status']} · {row['seconds']:.0f}s",
                           flush=True)
                     failures = failures + 1 if row["status"] == "failed" else 0
@@ -288,8 +343,9 @@ def run(args, config: dict) -> None:
             session["status"] = "interrupted"
         session["ended"] = datetime.now().isoformat(timespec="seconds")
         save()
-    result = summarize(bench_score.load_rows(output / "run-1.jsonl"))
-    (output / "score.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("\n" + describe(result, target.name, level))
-    if result["asked"] < rounds * len(KINDS):
+    rows = bench_score.load_rows(output / "run-1.jsonl")
+    results = {level: summarize([row for row in rows if row["level"] == level]) for level in levels}
+    (output / "score.json").write_text(json.dumps(results, indent=2) + "\n")
+    print("\n" + describe(results, target.name))
+    if sum(result["asked"] for result in results.values()) < planned:
         raise SystemExit(f"\nCarry on with: llm bench score --draft --resume {output}")

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import bench_work
 import short_score as short
-from evals.core import Response
+from evals.core import Case, EvalClient, Response
 from evals.offline import short_tests
 
 SEEDS = [short.SEED, "a", "b", "c", "d"]
@@ -272,7 +272,7 @@ def work_the_shop(shop):
 def test_the_text_alone_leads_to_the_key(kind):
     solver = globals()["solve_" + kind]
     for seed in SEEDS:
-        for number in range(short.MOST_ROUNDS):
+        for number in range(short.ROUNDS):
             question = short_tests.build(kind, number, seed)
             answer = solver(question.prompt)
             text = answer if isinstance(answer, str) else json.dumps(answer)
@@ -282,7 +282,7 @@ def test_the_text_alone_leads_to_the_key(kind):
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_a_careful_worker_gets_full_marks_in_the_shop(seed):
-    for number in range(short.MOST_ROUNDS):
+    for number in range(short.ROUNDS):
         question = short_tests.build("tools", number, seed)
         report = work_the_shop(question.shop)
         assert all(short_tests.grade(question, json.dumps(report)).values())
@@ -342,7 +342,7 @@ class Scripted:
             for i, (name, args) in enumerate(step)])
 
 
-@pytest.mark.parametrize("number", range(short.MOST_ROUNDS))
+@pytest.mark.parametrize("number", range(short.ROUNDS))
 def test_the_tool_loop_carries_a_careful_model_to_full_marks(number):
     row = short.ask(Scripted(), "tools", number, "on")
     assert row["credit"] == 1 and row["status"] == "ok", (row["checks"], row["answer"])
@@ -403,7 +403,7 @@ def test_lists_count_in_any_order_only_when_the_order_means_nothing():
 
 def test_questions_are_the_same_every_time_and_new_every_round():
     for kind in short_tests.KINDS:
-        prompts = [short_tests.build(kind, number, short.SEED) for number in range(short.MOST_ROUNDS)]
+        prompts = [short_tests.build(kind, number, short.SEED) for number in range(short.ROUNDS)]
         assert [q.prompt for q in prompts] == [short_tests.build(kind, n, short.SEED).prompt for n in range(3)]
         if kind != "tools":  # its numbers are behind the tools
             assert len({q.prompt for q in prompts}) == 3
@@ -439,24 +439,69 @@ def test_an_unfinished_round_waits():
 # -- thinking and running ----------------------------------------------------
 
 
-def test_a_model_fixed_at_one_level_is_not_mislabelled():
-    assert short.pick_thinking("gemma-4-12B-it-QAT-Q4_0.gguf", None) == "on"
-    assert short.pick_thinking("gemma-4-12B-it-QAT-Q4_0.gguf", "off") == "off"
-    for model in ("muse15", "qwen4-35b-oq6e", "Qwen3.8-27B-Q5_K_M.gguf"):
-        assert short.pick_thinking(model, None) == "xhigh"
-        with pytest.raises(SystemExit, match="only runs at: xhigh"):
-            short.pick_thinking(model, "off")
+GEMMA, QWEN38 = "gemma-4-12B-it-QAT-Q4_0.gguf", "Qwen3.8-27B-Q5_K_M.gguf"
+QWEN4, MUSE = "Qwen4-35B-A3B-oQ6e-mtp", "Muse-Glimmer-1.5-30B-MLX-4bit"
+
+
+def test_each_model_is_asked_at_every_level_it_has():
+    assert short.pick_levels(GEMMA, None) == ["off", "on"]
+    assert short.pick_levels(QWEN38, None) == ["off", "low", "medium", "xhigh"]
+    assert short.pick_levels(QWEN4, "all") == ["off", "low", "high", "xhigh"]
+    assert short.pick_levels(MUSE, None) == ["low", "medium", "high", "xhigh"]
+    assert short.pick_levels(QWEN4, "xhigh, off") == ["off", "xhigh"]
+    for model, level in ((MUSE, "off"), (QWEN4, "medium"), (QWEN38, "high"), (GEMMA, "low")):
+        with pytest.raises(SystemExit, match="no thinking level called " + level):
+            short.pick_levels(model, level)
+
+
+@pytest.mark.parametrize("model, level, thinking, effort, temperature", [
+    (QWEN4, "off", False, "off", 0.7), (QWEN4, "low", True, "low", None), (QWEN38, "off", False, None, 0.7),
+    (QWEN38, "medium", True, "medium", None), (MUSE, "xhigh", True, "xhigh", None), (GEMMA, "off", False, None, None)])
+def test_each_level_sends_what_the_model_card_says(model, level, thinking, effort, temperature):
+    sent = []
+
+    def opener(request, timeout=None):
+        sent.append(json.loads(request.data))
+        raise OSError("nothing is listening")
+
+    client = EvalClient(api_base="http://127.0.0.1:1/v1", model=model, server_sampling=True, opener=opener)
+    short.set_thinking(client, QWEN4, "off")  # the level before mustn't leave anything behind
+    short.set_thinking(client, model, level)
+    client.complete(Case(case_id="c", prompt="hi"))
+    body = sent[0]
+    assert body["chat_template_kwargs"].get("enable_thinking") is thinking
+    assert body["chat_template_kwargs"].get("reasoning_effort") == effort
+    assert body.get("temperature") == temperature
+
+
+def test_a_test_server_never_touches_the_everyday_omlx_settings(tmp_path):
+    saved = {"settings.json": {"model": {"model_dirs": ["/models"]}, "auth": {"stand_in": "keep-out"}},
+             "model_settings.json": {"models": {
+                 "muse": {"forced_ct_kwargs": ["reasoning_effort"], "temperature": 1.0},
+                 "other": {"forced_ct_kwargs": ["reasoning_effort"]}}}}
+    for name, data in saved.items():
+        (tmp_path / name).write_text(json.dumps(data))
+    target = bench_work.Route("omlx", "muse", "muse15", 65536, 32768, 18334)
+    with short.unlocked(target, {"serving": {"omlx": {"base_path": str(tmp_path)}}}, tmp_path / "c.toml") as command:
+        folder = Path(command[command.index("--omlx-base-path") + 1])
+        copy = {name: json.loads((folder / name).read_text()) for name in saved}
+        assert copy["model_settings.json"]["models"]["muse"] == {"temperature": 1.0}
+        assert copy["model_settings.json"]["models"]["other"] == saved["model_settings.json"]["models"]["other"]
+        assert copy["settings.json"] == saved["settings.json"] and "keep-out" not in " ".join(command)
+        assert folder.stat().st_mode & 0o77 == 0 and all((folder / name).stat().st_mode & 0o77 == 0 for name in saved)
+    assert not folder.exists()
+    assert {name: json.loads((tmp_path / name).read_text()) for name in saved} == saved
 
 
 class FakeClient:
     """Answers like a model that replies the same thing to everything."""
-    thinks = 7
+    ignores_off = False
 
     def __init__(self, *_):
         self.calls, self.enable_thinking, self.reasoning_effort = [], None, None
 
     def complete(self, case):
-        self.calls.append(dict(reasoning_chars=self.thinks))
+        self.calls.append(dict(reasoning_chars=7 if self.enable_thinking or self.ignores_off else 0))
         return Response(text='{"sales": 1}', finish_reason="stop", latency_s=1.0, completion_tokens=10, prompt_tokens=10)
 
 
@@ -476,30 +521,40 @@ def bench(monkeypatch, tmp_path):
     return run
 
 
-def test_a_run_can_run_out_of_time_resume_and_add_a_round(bench, tmp_path, monkeypatch, capsys):
+def test_a_run_can_run_out_of_time(bench, tmp_path, monkeypatch):
     clock = iter(range(0, 10000, 60))  # a minute passes between looks
     monkeypatch.setattr(short.time, "monotonic", lambda: next(clock))
     with pytest.raises(SystemExit, match="--resume"):
         bench(minutes=5)
     first = json.loads((tmp_path / "run/score.json").read_text())
-    assert 0 < first["asked"] < 12 and first["score"] is None
-    monkeypatch.undo()
+    assert 0 < first["off"]["asked"] < 12 and first["off"]["score"] is None and first["on"]["asked"] == 0
+
+
+def stored(tmp_path):
+    return [json.loads(line) for line in (tmp_path / "run/run-1.jsonl").read_text().splitlines()]
+
+
+def test_every_level_gets_the_same_questions_and_its_own_score(bench, tmp_path):
+    results = bench()
+    assert list(results) == ["off", "on"] and all(result["rounds"] == 3 for result in results.values())
+    asked = {level: [row["id"] for row in stored(tmp_path) if row["level"] == level] for level in results}
+    assert asked["off"] == asked["on"] and len(asked["on"]) == 36
+    # Every level finishes a round before any level starts the next.
+    assert [row["round"] for row in stored(tmp_path)] == [0] * 24 + [1] * 24 + [2] * 24
+    assert results["off"]["thinking"] == 0 < results["on"]["thinking"]
 
 
 def test_resuming_asks_only_what_is_missing(bench, tmp_path):
-    assert bench(rounds=1)["rounds"] == 1
-    assert bench(rounds=2, resume=tmp_path / "run", model=None)["rounds"] == 2
-    stored = [json.loads(line) for line in (tmp_path / "run/run-1.jsonl").read_text().splitlines()]
-    assert len(stored) == 24 == len({(row["kind"], row["round"]) for row in stored})
-
-
-def test_resume_refuses_another_thinking_level(bench, tmp_path):
-    bench(rounds=1)
-    with pytest.raises(SystemExit, match="changed since the run started: thinking"):
-        bench(resume=tmp_path / "run", thinking="off")
+    assert bench(rounds=1, thinking="on")["on"]["rounds"] == 1
+    assert bench(rounds=2, resume=tmp_path / "run", model=None)["on"]["rounds"] == 2
+    results = bench(resume=tmp_path / "run", thinking="off")  # adds a level and keeps the other
+    assert {level: result["rounds"] for level, result in results.items()} == {"off": 2, "on": 2}
+    rows = stored(tmp_path)
+    assert len(rows) == 48 == len({(row["level"], row["kind"], row["round"]) for row in rows})
 
 
 def test_off_means_off(bench, tmp_path, monkeypatch):
+    monkeypatch.setattr(FakeClient, "ignores_off", True)
     with pytest.raises(SystemExit):
         bench(rounds=1, thinking="off")
     (session,) = json.loads((tmp_path / "run/manifest.json").read_text())["sessions"]
