@@ -480,6 +480,8 @@ def cmd_bench(args: argparse.Namespace) -> None:
         raise SystemExit("--fetch only applies to llm bench challenge.")
     if (args.quick or args.resume) and args.suite != "score":
         raise SystemExit("--quick and --resume apply to llm bench score.")
+    if (args.rounds or args.thinking or args.minutes) and not args.draft or args.draft and args.suite != "score":
+        raise SystemExit("--rounds, --thinking and --minutes apply to llm bench score --draft.")
     if args.suite in ("work", "challenge", "score"):
         if (args.profile or args.profile_info or args.prepare_tokenizer or args.url or args.server_command
                 or args.no_thinking or args.max_pass or args.temperature is not None):
@@ -495,6 +497,12 @@ def cmd_bench(args: argparse.Namespace) -> None:
             if args.compare or args.repeats != 1 or args.seed is not None or args.timeout is not None:
                 raise SystemExit("A score version fixes its tasks, seeds and limits. Only --model, --quick, --resume, "
                                  "--results-dir and --dry-run apply.")
+            if args.draft:
+                if args.quick:
+                    raise SystemExit("For a quick look at the draft, use --rounds 1.")
+                import short_score
+                short_score.run(args, _load_local(args))
+                return
             import bench_score
             bench_score.run(args, _load_local(args))
             return
@@ -681,6 +689,10 @@ examples:
                     help="Daily work, six safe challenge categories, or everything in the Hearthbench score")
     bp.add_argument("--quick", action="store_true", help="One task from each part of the score, to check the setup. Never scored")
     bp.add_argument("--resume", type=Path, metavar="DIR", help="Finish a score run that stopped or had failed requests")
+    bp.add_argument("--draft", action="store_true", help="Run the short draft of score version 2 instead. Not on the results page yet")
+    bp.add_argument("--rounds", type=int, choices=(1, 2, 3), help="Draft score: questions of each kind (default 2)")
+    bp.add_argument("--thinking", help="Draft score: on, off, or a level the model supports (default: its highest)")
+    bp.add_argument("--minutes", type=float, help="Draft score: ask no new questions after this long. Resume to finish")
     bp.add_argument("--fetch", action="store_true", help="Allow missing challenge JSON samples to be cached")
     bp.add_argument("--compare", help="Second local model for paired work (e.g. qwen4 for GGUF)")
     bp.add_argument("--repeats", type=int, default=1, help="Matched work rounds with new seeded fixtures")

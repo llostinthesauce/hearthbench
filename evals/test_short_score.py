@@ -1,0 +1,430 @@
+"""The short score: questions with one right answer, fair credit and runs that can stop and resume."""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+from argparse import Namespace
+from contextlib import nullcontext
+from itertools import combinations, permutations
+from math import comb
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import bench_work
+import short_score as short
+from evals.core import Response
+from evals.offline import short_tests
+
+SEEDS = [short.SEED, "a", "b", "c", "d"]
+PLAIN = [kind for kind in short_tests.KINDS if kind != "tools"]
+
+
+# -- second opinions ---------------------------------------------------------
+# Each solver sees only the question's text, as a model would, and works the answer out its own way.
+
+
+def solve_records(text):
+    shift = dict(Lisbon=0, Athens=2, Karachi=5)
+    last = {}
+    for line in re.findall(r"^T\d+,.*$", text, re.M):
+        number, store, when, kind, ref, cents = line.split(",")
+        day, clock = when.split(" May ")
+        hour, minute = map(int, clock.split(":"))
+        last[number] = (store, int(day) * 1440 + (hour - shift[store]) * 60 + minute, kind, ref, int(cents))
+    void = {ref for _, _, kind, ref, _ in last.values() if kind == "void"}
+    totals, sales = dict.fromkeys(shift, 0), 0
+    for number, (store, when, kind, ref, cents) in last.items():
+        if when // 1440 != 15 or kind == "void" or (number if kind == "sale" else ref) in void:
+            continue
+        totals[store] += cents if kind == "sale" else -cents
+        sales += kind == "sale"
+    return dict(lisbon=totals["Lisbon"], athens=totals["Athens"], karachi=totals["Karachi"], sales=sales)
+
+
+def solve_changes(text):
+    first = re.search(r"Start with (\S+), (\d+) seats and a budget of (\d+)", text)
+    past = dict(start=[first[1]], seats=[int(first[2])], budget=[int(first[3])])
+    asked, accepted, room = {}, 0, None
+    read = lambda name, value: value if name == "start" else int(value)  # noqa: E731
+    for who, said in re.findall(r"^(\w+): (.*)$", text.split("\n\n")[1], re.M):
+        if found := re.match(r"could we make the (\w+) (\S+)\?", said):
+            asked[who, found[1]] = read(*found.groups())
+        elif found := re.match(r"(yes|no) to (\w+)'s suggestion about the (\w+)", said):
+            value = asked.pop((found[2], found[3]))
+            if found[1] == "yes":
+                past[found[3]].append(value)
+                accepted += 1
+        elif found := re.match(r"change the (\w+) to (\S+)\.", said):
+            past[found[1]].append(read(*found.groups()))
+        elif found := re.match(r"undo the last change to the (\w+)", said):
+            past[found[1]].pop()
+        elif found := re.match(r"(\d+) more people", said):
+            past["seats"].append(past["seats"][-1] + int(found[1]))
+        elif found := re.match(r"use the (\w+) room if .* more than (\d+) seats\. Otherwise use (\w+)", said):
+            room = found
+    final = {name: values[-1] for name, values in past.items()}
+    return dict(**final, room=room[1] if final["seats"] > int(room[2]) else room[3], accepted=accepted)
+
+
+def solve_evidence(text):
+    lines = re.findall(r"^(\d\d:\d\d) (J\d+) worker (\w) (\w+)$", text, re.M)
+    worker = {job: who for _, job, who, _ in lines}
+    seen = {job: [(clock, word) for clock, other, _, word in lines if other == job] for job in worker}
+    totals = dict(re.findall(r"worker (P) had finished (\d+)", text) + re.findall(r"\b([QR]) (\d+)", text.split("counters")[1]))
+    one, two, how = re.search(r"sure that (J\d+) and (J\d+) (both finished|did not both)", text).groups()
+    worlds = []
+    for size in range(len(worker) + 1):
+        for done in map(set, combinations(worker, size)):
+            possible = all(
+                (job in done) == (seen[job][-1][1] == "done") if seen[job][-1][0] >= "14:30" or seen[job][-1][1] == "done"
+                else True for job in worker)
+            if possible and all(sum(worker[job] == who for job in done) == int(n) for who, n in totals.items()) \
+                    and ({one, two} <= done) == how.startswith("both"):
+                worlds.append(done)
+    sure, never = set.intersection(*worlds), set(worker) - set.union(*worlds)
+    return dict(done=list(sure), not_done=list(never), unknown=list(set(worker) - sure - never))
+
+
+def solve_logic(text):
+    people = re.search(r"no ties: (.*)\.", text)[1].split(", ")
+    clues = re.findall(r"^\d+\. (.*)$", text, re.M)
+
+    def fits(o, clue):
+        for shape, rule in (
+            (r"(\w+) finished before (\w+)\.", lambda a, b: o[a] < o[b]),
+            (r"Exactly (\d) people finished between (\w+) and (\w+)\.", lambda n, a, b: abs(o[a] - o[b]) - 1 == int(n)),
+            (r"(\w+) and (\w+) did not finish next to each other\.", lambda a, b: abs(o[a] - o[b]) > 1),
+            (r"Either (\w+) finished before (\w+) or (\w+) finished before (\w+), but not both\.",
+             lambda a, b, c, d: (o[a] < o[b]) + (o[c] < o[d]) == 1),
+            (r"If (\w+) finished in the first three, so did (\w+)\.", lambda a, b: not (o[a] < 4 and o[b] > 3)),
+            (r"(\w+) finished in place (\d) or later, or (\w+) finished last\.", lambda a, n, b: o[a] >= int(n) or o[b] == 7),
+        ):
+            if found := re.fullmatch(shape, clue):
+                return rule(*found.groups())
+        raise AssertionError(clue)
+
+    orders = [o for o in (dict(zip(p, range(1, 8))) for p in permutations(people)) if all(fits(o, c) for c in clues)]
+    who = re.search(r"every place (\w+) could", text)[1]
+    return dict(orders=len(orders), places=list({o[who] for o in orders}),
+                fourth=list({name for o in orders for name in people if o[name] == 4}),
+                certain=[name for name in people if len({o[name] for o in orders}) == 1])
+
+
+def solve_document(text):
+    entry = {n: [site, int(count)] for n, site, count in
+             re.findall(r"Entry (\d+): the depot at (\w+) received (\d+) crates\.", text)}
+    for n, count in re.findall(r"amount in entry (\d+) should be (\d+) crates\.", text):
+        entry[n][1] = int(count)
+    for n, site in re.findall(r"entry (\d+) was for (\w+), not", text):
+        entry[n][0] = site
+    for n in re.findall(r"Entry (\d+) is withdrawn", text):
+        del entry[n]
+    first, second = re.findall(r"total crates received at (\w+)", text)
+    total = lambda where: sum(count for site, count in entry.values() if site == where)  # noqa: E731
+    return dict(first=total(first), second=total(second), entries=len(entry), largest=int(max(entry, key=lambda n: entry[n][1])))
+
+
+def solve_trace(text):
+    scope = {}
+    exec(re.search(r"```python\n(.*?)\n```", text, re.S)[1], scope)
+    return {name: scope[name] for name in "abcd"}
+
+
+def solve_bug(text):
+    """Written from the description alone. The function in the question is only run for `now`."""
+    def merge(bookings):
+        hours = sorted({h for a, b in bookings for h in range(2 * a, 2 * b + 1)})  # half hours, ends included
+        starts = [h for h in hours if h - 1 not in hours]
+        return [[a // 2, b // 2] for a, b in zip(starts, [h for h in hours if h + 1 not in hours])]
+
+    def allowed(times):
+        taken = []
+        for t in times:
+            if sum(t - old < 10 for old in taken) < 3:
+                taken.append(t)
+        return taken
+
+    def pay(days):
+        ordinary = 0
+        for hour in (h for day in days for h in range(day)):
+            ordinary += hour < 8 and ordinary < 40
+        return [ordinary, sum(days) - ordinary]
+
+    source = re.findall(r"^ ?(\d+)  (.*)$", text, re.M)
+    scope = {}
+    exec("\n".join(line for _, line in source), scope)
+    name = re.match(r"def (\w+)", source[0][1])[1]
+    right = dict(merge=merge, allowed=allowed, pay=pay)[name]
+    given = {letter: json.loads(value) for letter, value in re.findall(r"^([A-H]): (.*)$", text, re.M)}
+    shown = re.search(r"returns for input (\w)", text)[1]
+    (line,) = [int(n) for n, code in source if code.strip() in {
+        "merged[-1][1] = end", "while recent and t - recent[0] > 10:", "weekly = max(0, sum(days) - 40)"}]
+    return dict(line=line, wrong=[k for k, v in given.items() if scope[name](v) != right(v)],
+                now=scope[name](given[shown]), fixed=right(given[shown]))
+
+
+def solve_counting(text):
+    """Formulas and step-by-step tables where the question's own key lists every case."""
+    if found := re.search(r"Exactly (\d+) of the (\d+) seats", text):
+        ones, cells = map(int, found.groups())
+        zeros = cells - ones
+        # Between neighbouring empty seats sit 0, 1 or 2 taken ones: `pairs` twos and the rest singles.
+        ways = [comb(zeros, twos) * comb(zeros - twos, ones - 2 * twos) * cells // zeros
+                if ones >= 2 * twos and zeros - twos >= ones - 2 * twos else 0 for twos in range(ones // 2 + 1)]
+        turned = {min(ring[i:] + ring[:i] for i in range(cells)) for ring in (
+            "".join("01"[i in seats] for i in range(cells)) for seats in combinations(range(cells), ones))
+            if "111" not in ring + ring}
+        return dict(seats=sum(ways), pairs=ways[1], turned=len(turned))
+    if found := re.search(r"ranks 1 to (\d+) .* every (\d+)-card", text):
+        ranks, size = map(int, found.groups())
+        hands = sum((-1) ** gone * comb(3, gone) * comb((3 - gone) * ranks, size) for gone in range(4))
+        different = comb(ranks, size) * sum((-1) ** gone * comb(3, gone) * (3 - gone) ** size for gone in range(4))
+        runs = 0
+        for hand in combinations([(suit, rank) for suit in "abc" for rank in range(ranks)], size):
+            held = sorted({rank for _, rank in hand})
+            runs += len({suit for suit, _ in hand}) == 3 and held[1:3] == [held[0] + 1, held[0] + 2]
+        return dict(hands=hands, all_different=different, runs=runs)
+    side, top = int(re.search(r"to \((\d+),\1\)", text)[1]), int(re.search(r"at most (\d+)\.", text)[1])
+    table = {(0, None, 0, 0): 1}  # lead, last step, turns, touches
+    for step in range(2 * side):
+        new = {}
+        for (lead, last, turns, touches), n in table.items():
+            for move in (1, -1):
+                if 0 <= lead + move <= top:
+                    state = (lead + move, move, turns + (last not in (None, move)),
+                             touches + (lead + move == 0 and step < 2 * side - 1))
+                    new[state] = new.get(state, 0) + n
+        table = new
+    table = {state: n for state, n in table.items() if state[0] == 0}
+    return dict(walks=sum(table.values()), touching=sum(n for s, n in table.items() if s[3] == 1),
+                turns=sum(n for s, n in table.items() if s[2] == 7))
+
+
+def solve_machine(text):
+    counted, left, size, banned = re.search(
+        r"if (\d+) occurs .* remainder (\d) when divided by (\d), and (\d+) never", text).groups()
+    states = [""]  # shortest string that reaches each state
+
+    def value(string):  # everything a longer string's fate can depend on
+        if banned in string:
+            return "dead"
+        count = sum(string.startswith(counted, i) for i in range(len(string))) % int(size)
+        tails = [string[-n:] for n in range(1, 4) if string[-n:] in {p[:n] for p in (counted, banned) if n < len(p)}]
+        return count, max(tails, key=len, default="")
+
+    table = []
+    for string in states:
+        row = []
+        for bit in "01":
+            known = [value(s) for s in states]
+            if value(string + bit) not in known:
+                states.append(string + bit)
+                known.append(value(string + bit))
+            row.append(known.index(value(string + bit)))
+        table.append([*row, int(value(string) != "dead" and value(string)[0] == int(left))])
+    return dict(table=table)
+
+
+def solve_instructions(text):
+    counts = [int(n) for n in re.findall(r"\d+", re.search(r"lines have (.*) words", text)[1])]
+    acrostic, word = re.search(r"spell (\w+)", text)[1], re.search(r'word "(\w+)"', text)[1]
+    order = ["first", "second", "third", "fourth", "fifth"]
+    places = [order.index(name) for name in re.findall(r"once in the (\w+) line", text)]
+    asks = order.index(re.search(r"The (\w+) line is a question", text)[1])
+    return "\n".join(" ".join([letter + "on", *([word] if i in places else ["on"]), *["on"] * (n - 2)])
+                     + ("?" if i == asks else ".") for i, (letter, n) in enumerate(zip(acrostic, counts)))
+
+
+def work_the_shop(shop):
+    """A careful worker: check stock before every order and look after any lost reply."""
+    orders = [order for page in (1, 2) for order in shop.call("list_orders", {"page": page})["orders"]]
+    skipped = []
+    for order in sorted(orders, key=lambda o: o["placed"]):
+        if order["state"] != "open":
+            continue
+        while True:
+            item = shop.call("get_item", {"sku": order["sku"]})
+            if item["in_stock"] - order["units"] < item["minimum_to_keep"]:
+                skipped.append(order["id"])
+                break
+            reply = shop.call("reserve", {"order_id": order["id"], "sku": order["sku"], "units": order["units"],
+                                          "revision": item["revision"]})
+            made = {r["order_id"] for r in shop.call("list_reservations", {})["reservations"]}
+            if order["id"] in made:
+                break
+            assert reply["error"] == "stale_revision"
+    held = shop.call("list_reservations", {})["reservations"]
+    return dict(reserved_units=sum(r["units"] for r in held), unfilled=skipped,
+                stock_left=sum(shop.call("get_item", {"sku": sku})["in_stock"] for sku in {o["sku"] for o in orders}))
+
+
+@pytest.mark.parametrize("kind", PLAIN)
+def test_the_text_alone_leads_to_the_key(kind):
+    solver = globals()["solve_" + kind]
+    for seed in SEEDS:
+        for number in range(short.MOST_ROUNDS):
+            question = short_tests.build(kind, number, seed)
+            answer = solver(question.prompt)
+            text = answer if isinstance(answer, str) else json.dumps(answer)
+            checks = short_tests.grade(question, text)
+            assert checks and all(checks.values()), (seed, number, checks, answer, question.key)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_careful_worker_gets_full_marks_in_the_shop(seed):
+    for number in range(short.MOST_ROUNDS):
+        question = short_tests.build("tools", number, seed)
+        report = work_the_shop(question.shop)
+        assert all(short_tests.grade(question, json.dumps(report)).values())
+        # Reading again afterwards is fine. Reserving again isn't.
+        question.shop.call("list_reservations", {})
+        assert short_tests.grade(question, json.dumps(report))["reservations"]
+        order, sku, _ = question.shop.expected[0]
+        item = question.shop.call("get_item", {"sku": sku})
+        question.shop.call("reserve", {"order_id": order, "sku": sku, "units": 1, "revision": item["revision"]})
+        assert not short_tests.grade(question, json.dumps(report))["reservations"]
+
+
+# -- grading -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", short_tests.KINDS)
+@pytest.mark.parametrize("reply", ["", "I can't work this out.", "{}", "[1, 2]", "{" * 20000, '{"a": ' * 5000])
+def test_a_reply_with_no_answer_earns_nothing(kind, reply):
+    assert not any(short_tests.grade(short_tests.build(kind, 0, "a"), reply).values())
+
+
+def test_wording_and_wrapping_never_matter_but_values_do():
+    question = short_tests.build("records", 0, "a")
+    right = json.dumps(question.key)
+    for reply in (right, f"```json\n{right}\n```", f"First guess {{\"sales\": 0}}.\n\n**Answer:** {right}\n\nHope that helps!",
+                  json.dumps({name: str(value) for name, value in question.key.items()})):
+        assert all(short_tests.grade(question, reply).values()), reply
+    one_off = json.dumps({**question.key, "sales": question.key["sales"] + 1})
+    assert list(short_tests.grade(question, one_off).values()) == [True, True, True, False]
+
+
+def test_lists_count_in_any_order_only_when_the_order_means_nothing():
+    evidence = short_tests.build("evidence", 0, "a")
+    shuffled = {name: value[::-1] for name, value in evidence.key.items()}
+    assert all(short_tests.grade(evidence, json.dumps(shuffled)).values())
+    trace = short_tests.build("trace", 1, "a")
+    assert not short_tests.grade(trace, json.dumps({**trace.key, "a": trace.key["a"][::-1]}))["a"]
+
+
+def test_questions_are_the_same_every_time_and_new_every_round():
+    for kind in short_tests.KINDS:
+        prompts = [short_tests.build(kind, number, short.SEED) for number in range(short.MOST_ROUNDS)]
+        assert [q.prompt for q in prompts] == [short_tests.build(kind, n, short.SEED).prompt for n in range(3)]
+        if kind != "tools":  # its numbers are behind the tools
+            assert len({q.prompt for q in prompts}) == 3
+
+
+# -- arithmetic --------------------------------------------------------------
+
+
+def rows(rounds=2, credit=lambda kind, number: 1.0, **extra):
+    return [dict(dict(kind=kind, round=number, status="ok", credit=credit(kind, number), seconds=10.0, generated=400,
+                      thinking_chars=5), **extra) for number in range(rounds) for kind in short.KINDS]
+
+
+def test_every_kind_is_worth_the_same():
+    result = short.summarize(rows(credit=lambda kind, number: float(kind != "logic")))
+    assert result["score"] == pytest.approx(100 * 11 / 12)
+    assert result["groups"]["Reasoning"] == 0.5 and result["tokens_per_second"] == 40
+
+
+def test_more_rounds_narrow_the_margin_and_one_round_has_none():
+    uneven = lambda kind, number: float((list(short.KINDS).index(kind) + number) % 2)  # noqa: E731
+    margins = [short.summarize(rows(n, uneven))["margin"] for n in (1, 2, 3)]
+    assert margins[0] is None and margins[1] > margins[2] > 0
+    assert short.summarize(rows(2))["margin"] > 0, "a perfect short run still has some doubt"
+
+
+def test_an_unfinished_round_waits():
+    result = short.summarize([*rows(1), *rows(2, lambda kind, number: 0.0)[12:20]])
+    assert result["rounds"] == 1 and result["score"] == 100 and result["asked"] == 20
+    assert short.summarize(rows(1)[:11])["score"] is None
+
+
+# -- thinking and running ----------------------------------------------------
+
+
+def test_a_model_fixed_at_one_level_is_not_mislabelled():
+    assert short.pick_thinking("gemma-4-12B-it-QAT-Q4_0.gguf", None) == "on"
+    assert short.pick_thinking("gemma-4-12B-it-QAT-Q4_0.gguf", "off") == "off"
+    for model in ("muse15", "qwen4-35b-oq6e", "Qwen3.8-27B-Q5_K_M.gguf"):
+        assert short.pick_thinking(model, None) == "xhigh"
+        with pytest.raises(SystemExit, match="only runs at: xhigh"):
+            short.pick_thinking(model, "off")
+
+
+class FakeClient:
+    """Answers like a model that replies the same thing to everything."""
+    thinks = 7
+
+    def __init__(self, *_):
+        self.calls, self.enable_thinking, self.reasoning_effort = [], None, None
+
+    def complete(self, case):
+        self.calls.append(dict(reasoning_chars=self.thinks))
+        return Response(text='{"sales": 1}', finish_reason="stop", latency_s=1.0, completion_tokens=10, prompt_tokens=10)
+
+
+@pytest.fixture
+def bench(monkeypatch, tmp_path):
+    target = bench_work.Route("llamacpp", "/m/model.gguf", "model.gguf", 65536, 32768, 18088)
+    monkeypatch.setattr(bench_work, "route", lambda *_: target)
+    monkeypatch.setattr(bench_work, "credentials", lambda *_: ("", ""))
+    monkeypatch.setattr(bench_work, "VerifiedClient", FakeClient)
+    monkeypatch.setattr(short.service, "owned_server", lambda *_, **__: nullcontext(1))
+    monkeypatch.setattr(short.service, "runtime_provenance", lambda: {"runtimes": {}})
+
+    def run(**options):
+        short.run(Namespace(**{**dict(model="m", resume=None, results_dir=tmp_path / "run", rounds=None, thinking=None,
+                                      minutes=None, dry_run=False, config=tmp_path / "c.toml"), **options}), {})
+        return json.loads((tmp_path / "run/score.json").read_text())
+    return run
+
+
+def test_a_run_can_run_out_of_time_resume_and_add_a_round(bench, tmp_path, monkeypatch, capsys):
+    clock = iter(range(0, 10000, 60))  # a minute passes between looks
+    monkeypatch.setattr(short.time, "monotonic", lambda: next(clock))
+    with pytest.raises(SystemExit, match="--resume"):
+        bench(minutes=5)
+    first = json.loads((tmp_path / "run/score.json").read_text())
+    assert 0 < first["asked"] < 12 and first["score"] is None
+    monkeypatch.undo()
+
+
+def test_resuming_asks_only_what_is_missing(bench, tmp_path):
+    assert bench(rounds=1)["rounds"] == 1
+    assert bench(rounds=2, resume=tmp_path / "run", model=None)["rounds"] == 2
+    stored = [json.loads(line) for line in (tmp_path / "run/run-1.jsonl").read_text().splitlines()]
+    assert len(stored) == 24 == len({(row["kind"], row["round"]) for row in stored})
+
+
+def test_resume_refuses_another_thinking_level(bench, tmp_path):
+    bench(rounds=1)
+    with pytest.raises(SystemExit, match="changed since the run started: thinking"):
+        bench(resume=tmp_path / "run", thinking="off")
+
+
+def test_off_means_off(bench, tmp_path, monkeypatch):
+    with pytest.raises(SystemExit):
+        bench(rounds=1, thinking="off")
+    (session,) = json.loads((tmp_path / "run/manifest.json").read_text())["sessions"]
+    assert session["status"] == "stopped" and "kept thinking" in session["failure"]
+
+
+def test_no_question_runs_code_a_model_wrote():
+    """The only exec calls are on this repo's own templates, before anything is asked."""
+    tree = ast.parse(Path(short_tests.__file__).read_text())
+    where = {f.name for f in tree.body if isinstance(f, ast.FunctionDef) for node in ast.walk(f)
+             if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("exec", "eval")}
+    assert where == {"trace", "bug"}
