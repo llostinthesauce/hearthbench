@@ -414,7 +414,7 @@ def test_questions_are_the_same_every_time_and_new_every_round():
 
 def rows(rounds=2, credit=lambda kind, number: 1.0, **extra):
     return [dict(dict(kind=kind, round=number, status="ok", credit=credit(kind, number), seconds=10.0, generated=400,
-                      thinking_chars=5), **extra) for number in range(rounds) for kind in short.KINDS]
+                      thinking_chars=5, kept_thinking=False), **extra) for number in range(rounds) for kind in short.KINDS]
 
 
 def test_every_kind_is_worth_the_same():
@@ -571,12 +571,13 @@ def test_a_server_that_ignores_the_level_is_asked_nothing(bench, tmp_path, monke
     assert not (tmp_path / "run/run-1.jsonl").exists()
 
 
-def test_off_means_off(bench, tmp_path, monkeypatch):
+def test_thinking_that_stays_on_is_flagged_without_losing_the_run(bench, tmp_path, monkeypatch, capsys):
+    assert bench(rounds=1)["off"]["kept_thinking"] == 0
+    assert "may not be a fair" not in capsys.readouterr().out
     monkeypatch.setattr(FakeClient, "ignores_off", True)
-    with pytest.raises(SystemExit):
-        bench(rounds=1, thinking="off")
-    (session,) = json.loads((tmp_path / "run/manifest.json").read_text())["sessions"]
-    assert session["status"] == "stopped" and "kept thinking" in session["failure"]
+    results = bench(rounds=2, resume=tmp_path / "run")
+    assert results["off"]["kept_thinking"] == 12 and results["off"]["rounds"] == results["on"]["rounds"] == 2
+    assert "12 answers still had some" in capsys.readouterr().out
 
 
 def test_no_question_runs_code_a_model_wrote():

@@ -195,13 +195,12 @@ def ask(client, kind: str, number: int, level: str) -> dict:
         checks, name = short_tests.grade(question, result.text), question.case_id
     status = bench_score.state(result.error, result.finish_reason)
     thought = sum(turn["reasoning_chars"] for turn in client.calls)
-    if level == "off" and thought:
-        raise RuntimeError("The server kept thinking after being told not to, so this wouldn't be a fair \"off\" run")
     return dict(level=level, kind=kind, round=number, id=name, status=status, checks=checks,
                 credit=statistics.mean(map(float, checks.values())) if status == "ok" else 0.0,
                 answer=result.text, detail=result.error[:200] or detail, finish=result.finish_reason,
                 seconds=round(result.latency_s, 3), generated=result.completion_tokens,
-                prompt_tokens=result.prompt_tokens, thinking_chars=thought, turns=list(client.calls))
+                prompt_tokens=result.prompt_tokens, thinking_chars=thought,
+                kept_thinking=level == "off" and thought > 0, turns=list(client.calls))
 
 
 # -- the arithmetic ----------------------------------------------------------
@@ -230,6 +229,7 @@ def summarize(rows: list[dict]) -> dict:
         groups={group: statistics.mean(shares[kind] for kind in kinds) for group, kinds in GROUPS.items()} if rounds else {},
         cut_off=sum(row["status"] == "truncated" for row in done.values()),
         refused=sum(row["status"] == "refused" for row in done.values()),
+        kept_thinking=sum(row["kept_thinking"] for row in rows),
         thinking=sum(row["thinking_chars"] for row in rows) / len(rows) if rows else 0,
         seconds=seconds, generated=written, tokens_per_second=written / seconds if seconds else None)
 
@@ -253,6 +253,8 @@ def describe(results: dict[str, dict], name: str) -> str:
               row("Tokens a second", lambda r: f"{r['tokens_per_second'] or 0:.0f}"),
               row("Thinking per question", lambda r: f"{r['thinking']:,.0f}"), row("Cut off", lambda r: r["cut_off"]),
               row("Refused", lambda r: r["refused"]), "", "  Thinking is in characters. Tokens a second include reading the prompt."]
+    if kept := results.get("off", {}).get("kept_thinking"):
+        lines.append(f"  With thinking off, {kept} answers still had some, so that column may not be a fair \"off\".")
     if any(level != "off" and result["asked"] and not result["thinking"] for level, result in results.items()):
         lines.append("  A level showed no thinking at all, so check that the server passes the setting on.")
     if any(result["rounds"] == 1 for result in results.values()):
