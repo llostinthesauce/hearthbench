@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts import results_log as log
+from scripts import score_card
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTED = "Fixture-9B-Q4_K_M.gguf"
@@ -357,6 +358,17 @@ def test_an_unlisted_model_with_a_score_stays_off_the_page(tmp_path, catalog):
     store = log.Store(tmp_path, catalog)
     assert "Pinecone" not in "\n".join(log.score_section(store)) and store.skipped == {"Pinecone-20B-4bit": 1}
     assert log.page_problems("| Part | Weight | Pinecone 20B, MLX 4-bit |\n|---|---:|---:|\n", catalog)
+
+
+def test_the_scorecard_shows_listed_models_and_marks_the_best(tmp_path, catalog):
+    score_run(tmp_path, "score_20260701", OTHER)
+    score_run(tmp_path, "score_20260702", LISTED, share=0.5)
+    score_run(tmp_path, "score_20260703", "Pinecone-20B-4bit")
+    runs = log.best_known(log.Store(tmp_path, catalog))
+    page = score_card.card(runs)
+    assert page.index("Fixture 20B") < page.index("Fixture 9B") and "Pinecone" not in page
+    assert page.count('class="cell best"') == len(log.hearth_score.GROUPS)
+    assert ">11</span>" in page and "last tested Jul 2, 2026" in page
 
 
 def test_the_guide_lists_the_real_weights():

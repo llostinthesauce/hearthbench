@@ -4,6 +4,8 @@ Serves, inventories and benchmarks local LLMs on Apple Silicon Macs, using MLX a
 
 It was built and measured on a single M5 Pro MacBook Pro with 64 GB of memory. Other Macs are untested.
 
+[![Scorecard for five local models. The table under Results has the same numbers.](docs/images/scorecard.png)](docs/RESULTS.md)
+
 ## What it does
 
 - **Finds models.** Scans LM Studio's model folder and skips anything that looks incomplete. For MLX it reads each safetensors header and checks the tensor offsets against the file size, which catches a half-finished download. The GGUF check is lighter. It looks at the file header, a minimum size and whether every shard of a split file is there, so a GGUF that was cut off partway can still get through.

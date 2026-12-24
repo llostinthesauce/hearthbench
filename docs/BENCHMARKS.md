@@ -8,6 +8,7 @@ older focused evals to diagnose a specific capability. Results stay local.
 ```bash
 llm results            # rebuild docs/RESULTS.md and the README table
 llm results --check    # say whether they're out of date
+.venv/bin/python scripts/score_card.py    # redraw the README's scorecard
 ```
 
 The page is generated from the stored runs under `results/`, which are only read.
