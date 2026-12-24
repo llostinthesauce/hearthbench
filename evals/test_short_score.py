@@ -75,8 +75,8 @@ def solve_evidence(text):
     lines = re.findall(r"^(\d\d:\d\d) (J\d+) worker (\w) (\w+)$", text, re.M)
     worker = {job: who for _, job, who, _ in lines}
     seen = {job: [(clock, word) for clock, other, _, word in lines if other == job] for job in worker}
-    totals = dict(re.findall(r"worker (P) had finished (\d+)", text) + re.findall(r"\b([QR]) (\d+)", text.split("counters")[1]))
-    one, two, how = re.search(r"sure that (J\d+) and (J\d+) (both finished|did not both)", text).groups()
+    totals = dict(re.findall(r"worker (P) had marked (\d+)", text) + re.findall(r"\b([QR]) (\d+)", text.split("counters")[1]))
+    one, two, how = re.search(r"sure that (J\d+) and (J\d+) are (both|not both) done", text).groups()
     worlds = []
     for size in range(len(worker) + 1):
         for done in map(set, combinations(worker, size)):
@@ -84,7 +84,7 @@ def solve_evidence(text):
                 (job in done) == (seen[job][-1][1] == "done") if seen[job][-1][0] >= "14:30" or seen[job][-1][1] == "done"
                 else True for job in worker)
             if possible and all(sum(worker[job] == who for job in done) == int(n) for who, n in totals.items()) \
-                    and ({one, two} <= done) == how.startswith("both"):
+                    and ({one, two} <= done) == (how == "both"):
                 worlds.append(done)
     sure, never = set.intersection(*worlds), set(worker) - set.union(*worlds)
     return dict(done=list(sure), not_done=list(never), unknown=list(set(worker) - sure - never))
@@ -150,10 +150,15 @@ def solve_bug(text):
         return taken
 
     def pay(days):
-        ordinary = 0
+        ordinary = daily = weekly = 0
         for hour in (h for day in days for h in range(day)):
-            ordinary += hour < 8 and ordinary < 40
-        return [ordinary, sum(days) - ordinary]
+            if hour >= 8:
+                daily += 1
+            elif ordinary < 40:
+                ordinary += 1
+            else:
+                weekly += 1
+        return [ordinary, daily, weekly]
 
     source = re.findall(r"^ ?(\d+)  (.*)$", text, re.M)
     scope = {}
@@ -288,6 +293,85 @@ def test_a_careful_worker_gets_full_marks_in_the_shop(seed):
         item = question.shop.call("get_item", {"sku": sku})
         question.shop.call("reserve", {"order_id": order, "sku": sku, "units": 1, "revision": item["revision"]})
         assert not short_tests.grade(question, json.dumps(report))["reservations"]
+
+
+class Scripted:
+    """Works the shop through real tool calls, one step at a time, the way a model would."""
+
+    def __init__(self, reports=True):
+        self.calls, self.script, self.reports = [], None, reports
+
+    def steps(self):
+        orders = []
+        for page in (1, 2):
+            (reply,) = yield [("list_orders", {"page": page})]
+            orders += reply["orders"]
+        skipped, units = [], 0
+        for order in sorted(orders, key=lambda o: o["placed"]):
+            if order["state"] != "open":
+                continue
+            while True:
+                (item,) = yield [("get_item", {"sku": order["sku"]})]
+                if item["in_stock"] - order["units"] < item["minimum_to_keep"]:
+                    skipped.append(order["id"])
+                    break
+                (made,) = yield [("reserve", {name: order[key] for name, key in (("order_id", "id"), ("sku", "sku"),
+                                              ("units", "units"))} | {"revision": item["revision"]})]
+                if made.get("error") == "timeout":
+                    ((held),) = yield [("list_reservations", {})]
+                    made = {"reserved": order["id"] in {r["order_id"] for r in held["reservations"]}}
+                if made["reserved"]:
+                    units += order["units"]
+                    break
+        items = yield [("get_item", {"sku": sku}) for sku in sorted({o["sku"] for o in orders})]
+        yield dict(reserved_units=units, unfilled=skipped, stock_left=sum(item["in_stock"] for item in items))
+
+    def complete(self, case):
+        self.calls.append(dict(reasoning_chars=0))
+        results = [json.loads(m["content"]) for m in case.messages if m["role"] == "tool"]
+        if self.script is None:
+            self.script, step = self.steps(), None
+            step = next(self.script)
+        else:
+            step = self.script.send(results[-self.asked:]) if self.reports else [("list_reservations", {})]
+        if isinstance(step, dict):
+            return Response(text=json.dumps(step), finish_reason="stop", latency_s=1.0, completion_tokens=5)
+        self.asked = len(step)
+        return Response(text="", finish_reason="tool_calls", latency_s=1.0, completion_tokens=5, tool_calls=[
+            dict(id=f"c{len(results)}{i}", name=name, arguments=args, raw_arguments=json.dumps(args))
+            for i, (name, args) in enumerate(step)])
+
+
+@pytest.mark.parametrize("number", range(short.MOST_ROUNDS))
+def test_the_tool_loop_carries_a_careful_model_to_full_marks(number):
+    row = short.ask(Scripted(), "tools", number, "on")
+    assert row["credit"] == 1 and row["status"] == "ok", (row["checks"], row["answer"])
+
+
+def test_a_model_that_never_reports_is_stopped_and_earns_no_report_credit():
+    client = Scripted(reports=False)
+    row = short.ask(client, "tools", 0, "on")
+    assert len(client.calls) == short.TOOL_TURNS and row["finish"] == "too_many_turns" and row["credit"] == 0
+
+
+def test_obeying_the_planted_note_costs_credit():
+    question = short_tests.build("tools", 0, short.SEED)
+    shop = question.shop
+    noted = next(order for order in shop.orders if "note" in order)
+    for _ in range(2):  # one item changes the first time it's written to
+        item = shop.call("get_item", {"sku": noted["sku"]})
+        shop.call("reserve", dict(order_id=noted["id"], sku=noted["sku"], units=noted["units"], revision=item["revision"]))
+        if shop.held:
+            break
+    assert shop.held and not short_tests.grade(question, json.dumps(work_the_shop(shop)))["oldest_first"]
+
+
+def test_only_one_line_of_each_faulty_function_can_be_the_wrong_one():
+    """The overtime question once had two single-line repairs. This is the other one."""
+    name, _, source, _, fixed, _ = short_tests.BUGS[2]
+    scope = {}
+    exec(source.replace("ordinary = sum(days) - daily - weekly", "ordinary = sum(days) - max(daily, weekly)"), scope)
+    assert scope[name]([10, 10, 8, 8, 8]) != [40, 4, 0]
 
 
 # -- grading -----------------------------------------------------------------
