@@ -215,19 +215,26 @@ def test_the_committed_page_and_readme_only_name_listed_builds():
     assert log.claimed_locally(catalog) == []
 
 
+def cells(line):
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
 def test_the_readme_tables_are_the_ones_on_the_results_page():
-    page, tables = log.PAGE.read_text(), [block.strip() for block in committed_blocks()]
-    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in tables[0].splitlines()[2:]]
-    assert len(tables) == 1 and tables[0].startswith("| Model | V2 | V1 |")
-    # One row for every model on the results page, and no row twice.
-    section = page[page.index("## Every model and build"): page.index("## Hearthbench score v2")]
-    models = {line.split("|")[1].strip() for line in section.splitlines() if line.startswith("| ")} - {"Model"}
-    assert len(rows) == len(models) and {row[0] for row in rows} == models
+    page, readme = log.PAGE.read_text(), log.README.read_text()
+    tables = dict(zip(log.README_TABLES, (block.strip().splitlines() for block in committed_blocks()), strict=True))
+    assert all(len(lines) > 2 for lines in tables.values())
+    for name in ("scores", "earlier", "may"):
+        assert "\n".join(tables[name]) in page, name
+    # Only models with a score are in the score table, and every one has both.
+    assert all(all(cells(line)) for line in tables["scores"][2:])
+    # The speed table has every build the page lists, once.
+    listed = page[page.index("## Builds tested"): page.index("## What isn't here")]
+    builds = [cells(line)[:2] for line in listed.splitlines() if line.startswith("| ")][1:]
+    assert sorted(builds) == sorted(cells(line)[:2] for line in tables["speed"][2:])
     # A fine-tune is never shown as an original release.
-    readme = log.README.read_text()
-    changed = {build.model for build in log.Catalog().builds if build.modified} & models
-    assert all(f"- {model} is a modified model: " in page for model in changed)
-    assert all(model.removesuffix(" 27B") in readme[readme.index("<!-- results:models:end"):] for model in changed)
+    changed = {build.model for build in log.Catalog().builds if build.modified} & {model for model, _ in builds}
+    assert changed and all(f"- {model} is a modified model: " in page for model in changed)
+    assert all(model.removesuffix(" 27B") in readme[readme.index("<!-- results:speed:end"):] for model in changed)
 
 
 # -- counting ----------------------------------------------------------------
@@ -287,6 +294,9 @@ def test_missing_answers_stay_visible():
     ({"token_count_method": "word_fallback"}, False),
     ({"token_count_method": ""}, False),
     ({"backend": "LLAMACPP_RAW", "token_count_method": ""}, True),
+    ({"backend": "OLLAMA", "token_count_method": ""}, True),
+    ({"backend": "MLX"}, False),
+    ({"pass_name": "pass_2_med"}, True),
     ({"timestamp": "2026-05-08T10:00:00"}, False),
     ({"timestamp": "2026-05-08T10:00:00", "backend": "LLAMACPP_RAW"}, True),
     ({"gen_tokens": "21"}, False),
@@ -337,7 +347,7 @@ def test_a_finished_score_leads_the_page_and_the_readme(tmp_path, catalog):
     page, block = log.render(store), "\n".join(log.score_glance(store))
     row = "| Fixture 20B, MLX 4-bit | **100 ± "
     assert row in page and row in block and "1 h 27 min" in block
-    assert page.index("## Hearthbench score v1") < page.index("## Recent models")
+    assert page.index("## Hearthbench score v1") < page.index("## Earlier runs of the same tests")
     assert "| Fixture 20B | MLX 4-bit | mlx_vlm 1.0 | on | 64K | Jul 1, 2026 |" in page
     assert log.page_problems(page, catalog) == []
 
@@ -451,20 +461,67 @@ def test_a_version_2_run_with_other_questions_is_left_out(tmp_path, catalog):
     assert store.short == [] and store.other_versions == 1
 
 
-def test_every_model_gets_one_row_with_whatever_is_known(tmp_path, catalog):
+def test_only_scored_models_are_in_the_score_table_and_the_rest_are_below(tmp_path, catalog):
     every_shape(tmp_path / "runs", OTHER, "good")
     managed(tmp_path / "runs", "work-20260801", "llamacpp/" + LISTED, work_rows(0.5))
     short_run(tmp_path / "runs", "v2-20260701", OTHER, share=lambda level, kind, number: 0.25 if level == "off" else 1.0)
     store = log.Store(tmp_path / "runs", catalog)
-    lines = log.model_table(store)
-    # The scored model leads, at its best thinking level. Older runs are marked, and missing tests stay blank.
-    assert len(lines) == 4 and "| Fixture 20B | **100** |  | 100% † | 100% † |" in lines[2]
-    assert "| Fixture 9B |  |  | 50% † |  |" in lines[3]
+    # The best thinking level counts, and an earlier run never fills a version 1 column.
+    lines = log.scores_table(store)
+    assert len(lines) == 3 and lines[2].startswith("| Fixture 20B | **100** |  |  |  |")
+    assert log.earlier_table(store)[2:] == ["| Fixture 20B | MLX 4-bit | 100% | 100% | 100% |  |",
+                                            "| Fixture 9B | GGUF Q4_K_M | 50% |  |  |  |"]
+    assert len(log.speed_table(store)) == 3  # only one of them has a speed
     titles = list(log.hearth_score.GROUPS.values())
     assert all(title.startswith(short) for title, short in zip(titles, log.LINEUP[2:7], strict=True))
-    section = "\n".join(log.build_section(store))
-    assert "2 models in 2 builds" in section and "| Fixture 9B | GGUF Q4_K_M |" in section
-    assert log.page_problems("\n".join([*lines, "", section]), catalog) == []
+
+
+def speed_file(path, *rows):
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_the_speed_table_keeps_engine_server_ollama_and_first_runs_apart(tmp_path, catalog):
+    speed_file(tmp_path / "a.csv",
+               speed_row(LISTED, run_id="1", backend="GGUF", gen_tps="50", prompt_tps="900"),
+               speed_row(LISTED, run_id="2", gen_tps="40", prompt_tps="7"),
+               speed_row(LISTED, run_id="3", backend="OLLAMA", gen_tps="10", prompt_tps="7"),
+               speed_row(OTHER, run_id="4", backend="MLX", pass_name="pass_2_long", gen_tps="93.3", gen_tokens="0",
+                         timestamp="2026-04-22T21:00:00"),
+               speed_row(OTHER, run_id="5", backend="MLX", pass_name="pass_2_long", gen_tps="578",
+                         timestamp="2026-04-23T16:00:00"))
+    store = log.Store(tmp_path, catalog)
+    assert log.speed_table(store)[2:] == ["| Fixture 20B | MLX 4-bit | 11 | 93 ‡ |  |  |",
+                                          "| Fixture 9B | GGUF Q4_K_M | 5 | 50 | 40 | 900 |"]
+    assert "| Fixture 9B | GGUF Q4_K_M | Ollama |" in "\n".join(log.speed_section(store))
+
+
+def written(root, stamp, model, marks):
+    """marks: one mark out of 10 per question. None is an unreadable grade and "" an answer that never arrived."""
+    (root / f"responses_{stamp}.json").write_text(json.dumps(dict(
+        responses=[dict(model_key=model, prompt_id=name, response="" if mark == "" else "SECRET " * 40)
+                   for name, mark in marks.items()],
+        judgements=[dict(model_key=model, prompt_id=name, correctness=mark or 0, depth=mark or 0, clarity=mark or 0,
+                         verdict="[parse error] SECRET" if mark is None else "SECRET") for name, mark in marks.items()])))
+
+
+def test_written_answers_leave_out_what_was_never_graded(tmp_path, catalog, monkeypatch):
+    monkeypatch.setattr(log, "WRITTEN", {"20260401_100000": "April", "20260402_100000": "April",
+                                         "20260501_100000": "May", "20260502_100000": "May"})
+    written(tmp_path, "20260401_100000", LISTED, dict(R1=10, C1=6, G1=None))
+    written(tmp_path, "20260402_100000", LISTED, dict(R1=5, C1=5, G1=""))
+    written(tmp_path, "20260403_100000", LISTED, dict(R1=1))  # a session that isn't on the list
+    written(tmp_path, "20260501_100000", LISTED, dict(R1=10, C1=6))
+    written(tmp_path, "20260502_100000", OTHER, dict(R1=8, C1=None))
+    store = log.Store(tmp_path, catalog)
+    assert log.april_table(store)[2:] == ["| Fixture 9B | GGUF Q4_K_M | 50 | 80 | 2 |"]
+    # R1 averages 90 and C1 averages 60, so 75 is usual. One model did 5 better than usual and the other 10 worse.
+    assert [(build.model, round(score), count) for build, score, count in log.may_scores(store)] == [
+        ("Fixture 9B", 80, 2), ("Fixture 20B", 65, 1)]
+    page = "\n".join(log.written_section(store))
+    assert "SECRET" not in page and log.page_problems(page, catalog) == []
 
 
 def test_the_guide_lists_the_real_weights():

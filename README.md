@@ -6,7 +6,9 @@ Everything here was measured on one M5 Pro MacBook Pro with 64 GB of memory. Oth
 
 ## Results
 
-Five local models, scored out of 100 on two tests. Code does all the grading. The tests are different, so compare models within a picture, not between the two. [How the scores work](docs/SCORE.md).
+Five local models are scored out of 100 on two tests, both graded by code. The tests are different, so compare models within a picture, not between the two. [How the scores work](docs/SCORE.md).
+
+Below the scores are the [older results](#older-results), back to April 2026.
 
 - **Muse Glimmer 1.5 30B has the top score on both.** On version 2, its medium setting ties its highest one in a third of the time.
 - **Qwen4 35B A3B is the best value.** It scores about the same as Qwen3.8 27B and finishes many times faster.
@@ -20,9 +22,9 @@ Five local models, scored out of 100 on two tests. Code does all the grading. Th
 
 [![Version 1: score, points by kind of work, speed, time and size for each model.](docs/images/scorecard.png)](docs/RESULTS.md#hearthbench-score-v1)
 
-### Every model tested
+### Both scores, side by side
 
-<!-- results:models:start -->
+<!-- results:scores:start -->
 
 | Model | V2 | V1 | Everyday | Hard | Tools | Challenge | Basics | Tok/s | GB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -31,41 +33,176 @@ Five local models, scored out of 100 on two tests. Code does all the grading. Th
 | Qwen4 35B A3B | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 |
 | Gemma 4 12B | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 |
 | Gemma 4 E4B | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 |
-| NemoChonk Nano 95B A7B Preview |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 |
-| Qwen3.6 35B A3B |  |  |  |  |  |  | 96% † | 68 | 22 |
-| Granite 4.0 H Tiny |  |  |  |  |  |  |  | 102 | 4 |
-| Qwen3.5 35B A3B |  |  |  |  |  |  |  | 99 | 20 |
-| Qwen3 Coder 30B A3B |  |  |  |  |  |  |  | 82 * | 18 |
-| Gemma 4 26B A4B |  |  |  |  |  |  |  | 75 | 14 |
-| Qwen3 Coder Next |  |  |  |  |  |  |  | 54 * | 30 |
-| Qwen3.5 9B |  |  |  |  |  |  |  | 44 * | 6 |
-| Granite 4.1 8B |  |  |  |  |  |  |  | 34 * | 7 |
-| Ternary Bonsai 27B |  |  |  |  |  |  |  | 28 | 8 |
-| Devstral Small 2 24B |  |  |  |  |  |  |  | 17 * | 14 |
-| Muse Glimmer 30B |  |  |  |  |  |  |  | 16 | 17 |
-| Qwen3.5 27B |  |  |  |  |  |  |  | 15 | 16 |
-| Qwen3.5 27B Claude Distill |  |  |  |  |  |  |  | 15 * | 16 |
-| Qwen3.6 27B |  |  |  |  |  |  |  | 15 * | 16 |
-| Gemma 4 31B base |  |  |  |  |  |  |  | 14 | 18 |
-| Hemmingway-1 27B |  |  |  |  |  |  |  | 12 * | 22 |
-| Gemma 4 31B |  |  |  |  |  |  |  | 9 | 18 |
 
-<!-- results:models:end -->
+<!-- results:scores:end -->
 
-V2 and V1 are the two scores, and V2 shows a model's best thinking level. They come from different tests, so compare them down a column, not across. Everyday to Basics are the parts of version 1. Tok/s is output speed, and GB is the size on disk.
+V2 shows a model's best thinking level. V2 and V1 come from different tests, so compare them down a column, not across. Everyday to Basics are the parts of version 1. Tok/s is output speed, and GB is the size on disk.
 
-Blank means that test hasn't been run on that model. † is an earlier run of the same kind of test, so it's a rough guide. \* is the speed of the engine on its own, without a server.
+### Older results
 
-Hemmingway-1, Qwen3.5 27B Claude Distill and Ternary Bonsai are modified versions of Qwen models. The rest are original releases.
+I started with speed tests in April 2026, and the quality tests changed several times before version 1. These tables hold those older tests. They measure different things, so don't compare them with the scores above or with each other. [What I left out, and why](docs/RESULTS.md#what-isnt-here).
 
-Each row is the model's most tested build. [The results page](docs/RESULTS.md#every-model-and-build) has every build, with dates, settings and sources.
+#### Earlier runs of the version 1 tests, December
+
+<!-- results:earlier:start -->
+
+| Model | Build | Everyday | Hard | Challenge | Small |
+|---|---|---:|---:|---:|---:|
+| Qwen4 35B A3B | MLX oQ6e with MTP | 98% | 73% | 78% | 96% |
+| Muse Glimmer 1.5 30B | MLX 4-bit | 100% | 93% | 94% |  |
+| Qwen3.8 27B | GGUF Q5_K_M | 95% |  | 73% | 99% |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 96% | 80% | 83% |  |
+| Qwen4 35B A3B | GGUF Q4_K_M | 100% |  |  | 95% |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M |  |  |  | 96% |
+
+<!-- results:earlier:end -->
+
+These use the same kinds of test as version 1, with fewer tasks and other settings. Everyday is 15 tasks, Hard is 15 problems, Challenge is 6 to 18 public questions, and Small averages eight short suites. All of it is graded by code.
+
+I haven't turned these into estimated scores. NemoChonk is the only model without a score that has enough of the parts, and where a model has both, single parts were up to 15 points apart.
+
+#### Qwen3.8 27B at nine sizes, September
+
+<!-- results:sizes:start -->
+
+| Model | Build | GB | Average | Tok/s | Tok/s at 32K |
+|---|---|---:|---:|---:|---:|
+| Qwen3.8 27B | MLX 4-bit | 16.1 | 98.4 | 17.3 | 15.2 |
+| Qwen3.8 27B | MLX oQ4 | 16.7 | 98.7 | 16.8 | 14.9 |
+| Qwen3.8 27B | GGUF Q4_K_M (bartowski) | 17.4 | 98.4 | 14.9 | 12.9 |
+| Qwen3.8 27B | GGUF Q4_K_M (lmstudio-community) | 17.7 | 93.8 | 15.4 | 13.2 |
+| Qwen3.8 27B | MLX 5-bit | 19.4 | 97.6 | 14.6 | 13.1 |
+| Qwen3.8 27B | GGUF Q5_K_M | 20.9 | 98.7 | 12.9 | 11.3 |
+| Qwen3.8 27B | MLX 6-bit | 22.8 | 98.5 (7 of 8) | 12.6 | 11.4 |
+| Qwen3.8 27B | GGUF Q6_K | 23.9 | 98.4 | 11.5 | 10.2 |
+| Qwen3.8 27B | MLX 8-bit | 29.5 | 94.5 (6 of 8) | 9.5 | 9.1 |
+
+<!-- results:sizes:end -->
+
+Eight short suites, graded by code, with thinking off. Average is out of 100. Seven of the nine builds are within about a point of each other, so the bigger files cost speed and gained nothing I could measure. The two lower ones dropped points on agent tasks, and one of them on following instructions too. Two builds didn't finish every suite. [The full study](docs/QWEN38_SHOWDOWN.md#results).
+
+#### Written answers graded by another AI, April and May
+
+Another model marked these answers for correctness, depth and clarity, shown here out of 100. That makes them the weakest results here.
+
+**April.** Thirteen questions, with replies cut off at 600 tokens. About seven in ten Qwen3.6 replies, and some from Qwen3.5 9B, were still reasoning at that point, so the judge mostly marked Qwen3.6's notes and not its answers. The judge was Qwen3.6 35B A3B itself, and it gave its own build anywhere from 56 to 89. Don't rank models by this one.
+
+<!-- results:april:start -->
+
+| Model | Build | Lowest run | Highest run | Runs |
+|---|---|---:|---:|---:|
+| Gemma 4 26B A4B | GGUF UD-Q4_K_M | 60 | 76 | 4 |
+| Gemma 4 26B A4B | GGUF UD-Q6_K | 67 | 67 | 1 |
+| Gemma 4 31B | GGUF Q4_K_M | 70 | 73 | 3 |
+| Qwen3 Coder 30B A3B | GGUF UD-Q4_K_XL | 68 | 71 | 3 |
+| Qwen3 Coder Next | GGUF UD-IQ4_XS | 69 | 74 | 2 |
+| Qwen3.5 9B | GGUF Q4_K_M | 72 | 88 | 2 |
+| Qwen3.5 9B | MLX 8-bit | 76 | 80 | 2 |
+| Qwen3.6 27B | GGUF Q4_K_M | 89 | 90 | 2 |
+| Qwen3.6 27B | GGUF UD-Q4_K_XL | 81 | 81 | 1 |
+| Qwen3.6 27B | GGUF Q8_0 | 89 | 89 | 1 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M | 56 | 89 | 5 |
+
+<!-- results:april:end -->
+
+**May.** The same questions and nine more, with full-length replies. The judge was DeepSeek V4 Pro. Many of its grades couldn't be read, so each score allows for which questions that build had graded. Treat gaps of less than ten points as ties.
+
+<!-- results:may:start -->
+
+| Model | Build | Score | Questions graded |
+|---|---|---:|---:|
+| Qwen3.6 27B | GGUF Q4_K_M | 93 | 14 of 22 |
+| Gemma 4 26B A4B | GGUF UD-Q4_K_M | 92 | 14 of 22 |
+| Qwen3.5 9B | GGUF Q4_K_M | 92 | 11 of 22 |
+| Qwen3.6 35B A3B | GGUF Q4_K_M | 91 | 8 of 22 |
+| Qwen3.6 35B A3B | GGUF Q8_0 | 89 | 15 of 22 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M | 87 | 17 of 22 |
+| Qwen3.6 35B A3B | GGUF MXFP4 | 86 | 13 of 22 |
+| Granite 4.0 H Tiny | GGUF Q4_K_M | 75 | 6 of 22 |
+
+<!-- results:may:end -->
+
+#### Speed of every build, April to December
+
+<!-- results:speed:start -->
+
+| Model | Build | GB | Engine | Server | Reading |
+|---|---|---:|---:|---:|---:|
+| Devstral Small 2 24B | GGUF UD-Q4_K_XL | 14 | 18 |  | 238 |
+| Gemma 4 12B | GGUF QAT Q4_0 | 7 | 33 | 28 | 802 |
+| Gemma 4 12B | MLX 8-bit | 13 |  | 21 |  |
+| Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | 14 | 85 | 75 | 1,161 |
+| Gemma 4 26B A4B | MLX 4-bit | 15 | 78 | 76 |  |
+| Gemma 4 26B A4B | GGUF UD-Q4_K_M | 17 | 59 |  | 1,342 |
+| Gemma 4 26B A4B | MLX QAT 6-bit | 22 | 61 | 59 |  |
+| Gemma 4 26B A4B | GGUF UD-Q6_K | 23 | 55 |  | 1,257 |
+| Gemma 4 31B | GGUF Q4_K_M | 18 | 14 |  | 247 |
+| Gemma 4 31B | MLX 4-bit | 18 | 9 | 9 |  |
+| Gemma 4 31B | GGUF Q6_K | 25 | 10 |  | 296 |
+| Gemma 4 31B base | MLX 4-bit | 18 |  | 14 |  |
+| Gemma 4 E4B | GGUF Q4_K_M | 5 | 67 |  | 1,516 |
+| Gemma 4 E4B | MLX 4-bit | 7 |  | 41 |  |
+| Gemma 4 E4B | MLX 8-bit | 9 | 48 ‡ |  |  |
+| Granite 4.0 H Tiny | MLX 4-bit | 4 | 164 | 102 |  |
+| Granite 4.0 H Tiny | GGUF Q4_K_M | 4 | 106 |  | 2,039 |
+| Granite 4.0 H Tiny | GGUF Q6_K | 6 | 99 |  | 2,002 |
+| Granite 4.1 8B | GGUF Q6_K (imatrix) | 7 | 34 |  | 434 |
+| Hemmingway-1 27B | MLX 6-bit | 22 | 12 |  |  |
+| Muse Glimmer 1.5 30B | MLX 4-bit | 20 |  | 33 |  |
+| Muse Glimmer 30B | GGUF Q4_K_M | 17 | 16 | 16 | 349 |
+| Muse Glimmer 30B | MLX 4-bit | 19 |  | 17 |  |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 50 |  | 49 |  |
+| Nemotron 3 Nano 30B A3B | GGUF Q4_K_M | 24 | 67 |  | 1,103 |
+| Qwen3 Coder 30B A3B | GGUF UD-Q4_K_XL | 18 | 81 |  | 552 |
+| Qwen3 Coder Next | GGUF UD-IQ3_S | 30 | 54 |  | 1,018 |
+| Qwen3 Coder Next | GGUF UD-IQ4_XS | 38 | 50 |  | 1,030 |
+| Qwen3 Coder Next | GGUF Q4_K_M | 48 | 56 |  | 987 |
+| Qwen3 Coder Next | GGUF UD-Q4_K_XL | 50 | 47 |  | 1,011 |
+| Qwen3.5 27B | MLX 4-bit | 16 | 18 | 15 |  |
+| Qwen3.5 35B A3B | MLX 4-bit | 20 | 102 | 99 |  |
+| Qwen3.5 35B A3B | MLX 6-bit | 29 | 62 | 37 |  |
+| Qwen3.5 9B | GGUF Q4_K_M | 6 | 43 |  | 818 |
+| Qwen3.5 9B | MLX 8-bit | 10 | 31 ‡ |  |  |
+| Qwen3.6 27B | GGUF Q4_K_M | 16 | 15 |  | 248 |
+| Qwen3.6 27B | GGUF UD-Q4_K_XL | 18 | 13 |  | 225 |
+| Qwen3.6 27B | GGUF Q6_K | 22 | 11 |  | 232 |
+| Qwen3.6 27B | GGUF Q8_0 | 29 | 10 |  | 253 |
+| Qwen3.6 35B A3B | MLX mxfp4 | 19 | 93 ‡ |  |  |
+| Qwen3.6 35B A3B | MLX 4-bit | 20 |  | 68 |  |
+| Qwen3.6 35B A3B | GGUF Q4_K_M | 21 | 67 |  | 1,234 |
+| Qwen3.6 35B A3B | GGUF MXFP4 | 22 | 55 |  | 1,208 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M | 22 | 58 | 68 | 1,254 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_XL with MTP | 23 | 59 | 56 | 1,116 |
+| Qwen3.6 35B A3B | GGUF UD-Q5_K_M | 26 | 57 |  | 1,179 |
+| Qwen3.6 35B A3B | GGUF UD-Q6_K | 29 | 57 |  | 1,349 |
+| Qwen3.6 35B A3B | GGUF Q8_0 | 37 | 55 |  | 1,240 |
+| Qwen3.8 27B | MLX 4-bit | 16 |  | 17 |  |
+| Qwen3.8 27B | MLX oQ4 | 17 |  | 17 |  |
+| Qwen3.8 27B | GGUF Q4_K_M | 17 |  | 15 |  |
+| Qwen3.8 27B | MLX 5-bit | 19 |  | 15 |  |
+| Qwen3.8 27B | GGUF Q5_K_M | 21 | 12 | 11 | 331 |
+| Qwen3.8 27B | MLX 6-bit | 23 |  | 13 |  |
+| Qwen3.8 27B | GGUF Q6_K | 24 |  | 12 |  |
+| Qwen3.8 27B | MLX 8-bit | 30 |  | 10 |  |
+| Qwen4 35B A3B | GGUF Q4_K_M | 36 |  | 52 |  |
+| Qwen4 35B A3B | MLX oQ6e with MTP | 49 |  | 58 |  |
+| Ternary Bonsai 27B | MLX 2-bit | 8 |  | 28 |  |
+
+<!-- results:speed:end -->
+
+All figures are tokens a second. Engine is the runtime on its own, Server is the latest figure through an HTTP server, and Reading is how fast llama.cpp takes in a prompt. ‡ marks my first MLX runs, which saved the speed but not the token count behind it.
+
+- **A bigger file slows some models much more than others.** From 4-bit to 8-bit, Qwen3.6 27B drops from 15 to 10. Qwen3.6 35B A3B, which only uses part of itself for each token, drops from 58 to 55.
+- **Ollama was slower on one model.** On April 28 it ran Qwen3.6 35B A3B at 37 and llama.cpp ran the same file at 59. Gemma 4 26B and Qwen3 Coder 30B came out about even. That's one Ollama run per model.
+
+Hemmingway-1 and Ternary Bonsai are modified versions of Qwen models. The rest are original releases. [The results page](docs/RESULTS.md) has the settings, dates and sources behind every table.
 
 ## What it does
 
 - **Finds models.** Scans LM Studio's model folder and skips anything that looks incomplete. The check is thorough for MLX. For GGUF it's lighter, so a file that was cut off partway can still get through.
 - **Serves them.** `llm serve` picks a backend from the files on disk and starts it on a fixed local port. Family names such as `qwen27` resolve to a preferred build.
 - **Repairs `mlx_lm`.** The MLX text server needs four fixes that aren't upstream. They're kept as [patches](patches/mlx_lm/README.md), and the launcher refuses to start `mlx_lm` if one is missing.
-- **Scores them.** Tool calls, agent tasks, reasoning, long documents and everyday work, all graded by code. No model judges another.
+- **Scores them.** Tool calls, agent tasks, reasoning, long documents and everyday work, all graded by code. Only the [written answers](#written-answers-graded-by-another-ai-april-and-may) from spring 2026 were judged by another model.
 - **Reports gaps.** An unfinished run is marked as unfinished. A test that failed to run counts as missing, not as zero.
 
 Servers bind to `127.0.0.1` by default, inference is local, and there's no telemetry. Nothing goes online unless you ask it to check for updates or download models, question sets or a tokenizer.
@@ -113,7 +250,7 @@ Any OpenAI-compatible client can now use `http://127.0.0.1:8080/v1` for llama.cp
 | `llm doctor` | Read-only check for missing fixes, bad paths and unsafe endpoints |
 | `llm models sync` | Rescan after adding or removing weights |
 | `llm models inspect qwen27 --backend llamacpp` | Show the resolved context and sampling settings, and where each came from |
-| `llm results` | Rebuild the results page and the table above from stored runs |
+| `llm results` | Rebuild the results page and the tables above from stored runs |
 | `llm update --check` | Compare installed runtimes with current releases |
 | `llm pi sync` | Preview matching settings for the Pi coding agent. `--apply` writes them, with backups |
 

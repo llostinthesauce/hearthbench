@@ -92,10 +92,24 @@ RUNTIMES = {
     "MLX_DIRECT": ("mlx_lm", False),
     "MLX_API": ("mlx_lm", True),
     "MLX_VLM_API": ("mlx_vlm", True),
+    "OLLAMA": ("Ollama", True),
 }
 BACKENDS = {"omlx", "mlx", "llamacpp"}  # label prefixes that name a server, not a publisher
 REAL_COUNTS = {"openai_usage", "mlx_native", "llama_bench_native"}
+COUNTS_ITSELF = {"GGUF", "LLAMACPP_RAW", "OLLAMA"}  # always real token counts, though early rows don't say so
+LONG_REPLY = {"pass_2_normal", "pass_2_long", "pass_2_med"}  # one test under three names
 MIN_SPEED_TOKENS = 512
+# The first MLX speeds, from the day before the script that logged impossible ones.
+FIRST_MLX_DAY = "2026-04-22"
+
+# Written answers that another AI model graded, by session. Not here: sessions stopped early, one on May 2 whose
+# replies were cut short by mistake, and one on May 3 where almost no grade could be read.
+WRITTEN = {
+    "20260424_103015": "April", "20260424_114739": "April", "20260428_153658": "April", "20260430_145240": "April",
+    "20260430_185731": "April", "20260502_142516": "May", "20260502_181711": "May", "20260504_181646": "May",
+}
+WRITTEN_KINDS = {"R": "Reasoning", "C": "Coding", "G": "General"}  # the first letter of a question's name
+MAY_QUESTIONS = 22
 
 
 # -- which builds may be published ------------------------------------------
@@ -270,6 +284,7 @@ class Store:
         self.cards, self.speed, self.lengths, self.showdown = [], [], [], []
         self.scores, self.other_versions = [], 0
         self.short = []
+        self.first_mlx, self.written = [], []
         self.skipped: dict[str, int] = defaultdict(int)
         seen: set[tuple] = set()
         for folder, dirs, files in os.walk(Path(root).resolve()):
@@ -283,6 +298,8 @@ class Store:
                     self._summary(path)
                 elif name.startswith("quality_") and name.endswith(".json"):
                     self._scorecard(path)
+                elif name.startswith("responses_") and name.endswith(".json"):
+                    self._written(path)
                 elif name.endswith(".jsonl"):
                     self._lines(path)
                 elif name.endswith(".csv"):
@@ -448,26 +465,53 @@ class Store:
                 return
             for row in reader:
                 key = tuple(row.get(k) for k in ("timestamp", "run_id", "model_name", "backend", "pass_name"))
-                if key in seen or not usable_speed(row):
+                first = is_first_mlx(row)
+                if key in seen or not (first or usable_speed(row)):
                     continue
                 seen.add(key)
-                if build := self._build(row["model_name"]):
-                    runtime, served = RUNTIMES[row["backend"]]
-                    self.speed.append(dict(build=build, date=row["timestamp"][:10], runtime=runtime, served=served,
-                                           tps=float(row["gen_tps"]), ttft=float(row.get("ttft_s") or 0)))
+                if not (build := self._build(row["model_name"])):
+                    continue
+                if first:
+                    self.first_mlx.append(dict(build=build, date=row["timestamp"][:10], tps=float(row["gen_tps"])))
+                    continue
+                runtime, served = RUNTIMES[row["backend"]]
+                self.speed.append(dict(build=build, date=row["timestamp"][:10], runtime=runtime, served=served,
+                                       tps=float(row["gen_tps"]), ttft=float(row.get("ttft_s") or 0),
+                                       reading=float(row.get("prompt_tps") or 0) if runtime == "llama.cpp" and not served else 0))
+
+    def _written(self, path: Path) -> None:
+        """Grades out of 100 for one session. An answer that never arrived or a grade that couldn't be read is left out."""
+        stamp = path.stem.removeprefix("responses_")
+        if stamp not in WRITTEN:
+            return
+        data = read_json(path)
+        arrived = {(r["model_key"], r["prompt_id"]) for r in data["responses"] if len(r["response"].strip()) >= 100}
+        by_model = defaultdict(dict)
+        for grade in data["judgements"]:
+            if (grade["model_key"], grade["prompt_id"]) in arrived and not grade["verdict"].startswith("[parse error"):
+                by_model[grade["model_key"]][grade["prompt_id"]] = (
+                    grade["correctness"] + grade["depth"] + grade["clarity"]) / 0.3
+        for name, grades in by_model.items():
+            if build := self._build(name):
+                self.written.append(dict(build=build, date=run_date(path), month=WRITTEN[stamp], grades=grades))
+
+
+def is_first_mlx(row: dict) -> bool:
+    """April 22's MLX rows with replies of about 1,000 tokens. They kept the speed but not the token count."""
+    return (row.get("backend") == "MLX" and row["timestamp"][:10] == FIRST_MLX_DAY and row.get("status") == "ok"
+            and row.get("pass_name") in ("pass_2_long", "pass_3_best_prac"))
 
 
 def usable_speed(row: dict) -> bool:
     """A plain single-request run with a real token count."""
     backend = row.get("backend")
-    if backend not in RUNTIMES or row.get("pass_name") not in ("pass_2_normal", "pass_2_long"):
+    if backend not in RUNTIMES or row.get("pass_name") not in LONG_REPLY:
         return False
     if row.get("status") != "ok" or row.get("mtp") not in (None, "", "off"):
         return False
     if row.get("concurrency") not in (None, "", "1"):
         return False
-    # llama-bench always counts real tokens, though its early rows don't say so.
-    if row.get("token_count_method") not in REAL_COUNTS and backend not in ("GGUF", "LLAMACPP_RAW"):
+    if row.get("token_count_method") not in REAL_COUNTS and backend not in COUNTS_ITSELF:
         return False
     # In May 2026 every GGUF read about 58 tok/s through the server, from a 4 GB
     # model to a 25 GB one, while the engine measured 10 to 109. The server was
@@ -599,13 +643,6 @@ def score_section(store: Store) -> list[str]:
 
 # -- version 2 ---------------------------------------------------------------
 
-# Version 1's kinds of test, and the name each had in the runs before it.
-EARLIER = {"work": "work", "hard": "hard", "challenge": "challenge", "basics": "small"}
-LINEUP_NOTES = (
-    "Blank means that test hasn't been run on that build.",
-    "† An earlier run of the same kind of test, before the scores existed. Treat it as a rough guide.",
-    "\\* Speed of the engine on its own, without a server.",
-)
 LEVELS = {"off": "Off", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "on": "On"}
 
 
@@ -690,6 +727,9 @@ def older(store: Store) -> list[dict]:
         done = [value for suite in SUITES if (value := item["arm"]["axes"].get(suite)) is not None]
         if len(done) >= 6:
             note(item["build"], item["date"], "small", statistics.mean(done))
+        for probe in item["arm"].get("throughput", ()):
+            if probe["probe"] == "short" and probe["status"] == "ok":
+                note(item["build"], item["date"], "speed", (True, probe["gen_tps"]))
     for run in filter(scored, store.work):
         note(run["build"], run["date"], "work", run["stats"]["macro"])
     for run in store.hard:
@@ -699,7 +739,8 @@ def older(store: Store) -> list[dict]:
         quiz = totals[run["build"].file]
         note(run["build"], run["date"], "challenge", quiz["right"] / quiz["asked"])
     for row in store.speed:
-        note(row["build"], row["date"], "speed", (row["served"], row["tps"]))
+        if row["runtime"] != "Ollama":  # the same files run at other speeds there
+            note(row["build"], row["date"], "speed", (row["served"], row["tps"]))
     for item in store.lengths:
         if 1 in item["cells"]:
             note(item["build"], item["date"], "speed", (True, item["cells"][1][0]))
@@ -716,15 +757,9 @@ def older(store: Store) -> list[dict]:
 
 
 def lineup(store: Store) -> list[dict]:
-    """Every build with both scores, percent right by kind of test, and speed.
-
-    A version 1 run fills in the kinds. Without one, earlier runs of the same kinds of test do, marked as earlier.
-    """
-    found = {}
-    for entry in older(store):
-        kinds = {name: (entry[old][1], True) for name, old in EARLIER.items() if old in entry}
-        found[entry["build"].file] = dict(build=entry["build"], days=set(entry["dates"]), v1=None, v2=None, kinds=kinds,
-                                          tps=entry["tps"], served=entry["served"])
+    """Every build with both scores, version 1's parts, and speed. Most builds only have a speed."""
+    found = {entry["build"].file: dict(build=entry["build"], days=set(entry["dates"]), v1=None, v2=None, kinds={},
+                                       tps=entry["tps"], served=entry["served"]) for entry in older(store)}
 
     def entry_for(run: dict) -> dict:
         blank = dict(build=run["build"], days=set(), v1=None, v2=None, kinds={}, tps=None, served=True)
@@ -733,7 +768,7 @@ def lineup(store: Store) -> list[dict]:
         return entry
 
     for run in reversed([run for run in best_known(store) if run["complete"]]):  # the best one is written last
-        entry_for(run).update(v1=run["score"], kinds={name: (share, False) for name, share in run["groups"].items()})
+        entry_for(run).update(v1=run["score"], kinds=run["groups"])
         if rate := run["speed"].get("output_tokens_per_second"):
             found[run["build"].file].update(tps=rate, served=True)
     for run in short_runs(store):
@@ -742,59 +777,114 @@ def lineup(store: Store) -> list[dict]:
     return list(found.values())
 
 
-def _rank(entry: dict) -> tuple:
-    """Scored models first, best at the top. Then whatever has the most results, then the fastest."""
-    return (entry["v2"] or -1, entry["v1"] or -1, len(entry["kinds"]), entry["tps"] or 0)
-
-
-def _lineup_cells(entry: dict) -> list[str]:
-    cells = [f"**{entry[version]:.0f}**" if entry[version] is not None else "" for version in ("v2", "v1")]
-    for name in hearth_score.GROUPS:
-        share, earlier = entry["kinds"].get(name, (None, False))
-        cells.append("" if share is None else f"{share:.0%}{' †' if earlier else ''}")
-    rate = entry["tps"]
-    return [*cells, "" if not rate else f"{rate:.0f}{'' if entry['served'] else ' *'}",
-            f"{entry['build'].gb:.0f}" if entry["build"].gb else ""]
-
-
 # Short, so the README table fits GitHub's column. The groups are in version 1's order.
 LINEUP = ["V2", "V1", "Everyday", "Hard", "Tools", "Challenge", "Basics", "Tok/s", "GB"]
 
 
-def model_table(store: Store) -> list[str]:
-    """One row per model for the README: the build with the most results, then the smallest."""
-    by_model = defaultdict(list)
-    for entry in lineup(store):
-        by_model[entry["build"].model].append(entry)
-    best = [max(entries, key=lambda e: (e["v2"] or -1, e["v1"] or -1, len(e["kinds"]), e["served"], -(e["build"].gb or 0)))
-            for entries in by_model.values()]
-    best.sort(key=lambda e: e["build"].model)
-    best.sort(key=_rank, reverse=True)
-    return table(["Model", *LINEUP], [[entry["build"].model, *_lineup_cells(entry)] for entry in best], 1)
+def size_text(build: Build) -> str:
+    return f"{build.gb:.0f}" if build.gb else ""
 
 
-def build_section(store: Store) -> list[str]:
-    """Every build of every model."""
-    entries = lineup(store)
-    lead = {}
-    for entry in entries:
-        name = entry["build"].model
-        lead[name] = max(lead.get(name, (-1,)), _rank(entry))
-    entries.sort(key=lambda e: e["build"].build)
-    entries.sort(key=_rank, reverse=True)
-    entries.sort(key=lambda e: e["build"].model)
-    entries.sort(key=lambda e: lead[e["build"].model], reverse=True)
+def scores_table(store: Store) -> list[str]:
+    """Builds with a finished score, best first."""
     rows = []
-    for entry in entries:
+    for entry in sorted(lineup(store), key=lambda e: (e["v2"] or -1, e["v1"] or -1), reverse=True):
+        if entry["v1"] is None and entry["v2"] is None:
+            continue
         entry["build"].dates |= entry["days"]
-        rows.append([entry["build"].model, entry["build"].build, *_lineup_cells(entry), day_text(max(entry["days"]))])
-    changed = {e["build"].model: e["build"].modified for e in entries if e["build"].modified}
-    return ["## Every model and build", "",
-            f"{len(lead)} models in {len(rows)} builds. The two scores are out of 100 and come from different tests, so compare "
-            "them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of version 1.", "",
-            *table(["Model", "Build", *LINEUP, "Last tested"], rows), "",
-            *(f"- {line}" for line in LINEUP_NOTES),
-            *(f"- {model} is a modified model: {what}." for model, what in changed.items())]
+        rows.append([entry["build"].model,
+                     *(f"**{entry[version]:.0f}**" if entry[version] is not None else "" for version in ("v2", "v1")),
+                     *(f"{entry['kinds'][name]:.0%}" if name in entry["kinds"] else "" for name in hearth_score.GROUPS),
+                     f"{entry['tps']:.0f}" if entry["tps"] else "", size_text(entry["build"])])
+    if not rows:
+        return ["No model has finished a score yet."]
+    return table(["Model", *LINEUP], rows, 1)
+
+
+def earlier_table(store: Store) -> list[str]:
+    """Version 1's kinds of test, run before it existed. The September study has its own table."""
+    studied, rows = {item["build"].file for item in store.showdown}, []
+    kinds = ("work", "hard", "challenge", "small")
+    for entry in older(store):
+        have = [name for name in kinds if name in entry]
+        if not have or (have == ["small"] and entry["build"].file in studied):
+            continue
+        rows.append((len(have), statistics.mean(entry[name][1] for name in have), [
+            *names(entry["build"]), *(f"{entry[name][1]:.0%}" if name in entry else "" for name in kinds)]))
+    if not rows:
+        return ["No earlier runs."]
+    rows.sort(key=lambda row: row[:2], reverse=True)
+    return table(["Model", "Build", "Everyday", "Hard", "Challenge", "Small"], [row[2] for row in rows])
+
+
+# -- written answers graded by another model ----------------------------------
+
+
+def by_build(runs: list[dict]) -> list[tuple[Build, list[dict]]]:
+    groups = defaultdict(list)
+    for run in runs:
+        run["build"].dates.add(run["date"])
+        groups[run["build"].file].append(run)
+    return sorted(((mine[0]["build"], mine) for mine in groups.values()), key=lambda g: (g[0].model, g[0].gb or 0))
+
+
+def april_table(store: Store, detail: bool = False) -> list[str]:
+    """The lowest and highest run of each build, because repeat runs were far apart."""
+    rows = []
+    for build, runs in by_build([run for run in store.written if run["month"] == "April"]):
+        scores = [statistics.mean(run["grades"].values()) for run in runs]
+        kinds = [[value for run in runs for name, value in run["grades"].items() if name[0] == letter]
+                 for letter in (WRITTEN_KINDS if detail else ())]
+        rows.append([build.model, build.build, f"{min(scores):.0f}", f"{max(scores):.0f}", len(runs),
+                     *(f"{statistics.mean(values):.0f}" if values else "" for values in kinds)])
+    if not rows:
+        return ["No graded sessions."]
+    return table(["Model", "Build", "Lowest run", "Highest run", "Runs", *(WRITTEN_KINDS.values() if detail else ())], rows)
+
+
+def may_scores(store: Store) -> list[tuple[Build, float, int]]:
+    """A score per build, allowing for which questions it happened to have graded.
+
+    Many grades couldn't be read, so builds were graded on different questions. Each one is compared with the average
+    for the questions it did have, and that gap is added to the average over all questions.
+    """
+    answers = {}
+    for build, runs in by_build([run for run in store.written if run["month"] == "May"]):
+        grades = defaultdict(list)
+        for run in runs:
+            for name, value in run["grades"].items():
+                grades[name].append(value)
+        answers[build.file] = build, {name: statistics.mean(values) for name, values in grades.items()}
+    usual = {name: statistics.mean(mine[name] for _, mine in answers.values() if name in mine)
+             for name in {name for _, mine in answers.values() for name in mine}}
+    found = [(build, statistics.mean(usual.values()) + statistics.mean(value - usual[name] for name, value in mine.items()),
+              len(mine)) for build, mine in answers.values()]
+    return sorted(found, key=lambda row: -row[1])
+
+
+def may_table(store: Store) -> list[str]:
+    rows = [[build.model, build.build, f"{score:.0f}", f"{count} of {MAY_QUESTIONS}"]
+            for build, score, count in may_scores(store)]
+    return table(["Model", "Build", "Score", "Questions graded"], rows) if rows else ["No graded sessions."]
+
+
+def written_section(store: Store) -> list[str]:
+    if not store.written:
+        return []
+    return ["## Written answers graded by another AI", "",
+            "From April and May 2026, before I had tests that code could grade. Another model marked each answer out of 10 "
+            "for correctness, depth and clarity, shown here out of 100. These aren't version 1 or version 2 scores and "
+            "can't be turned into them, because no model has done both.", "",
+            "### April", "",
+            "Thirteen questions: five reasoning, five coding and three general. Replies stopped at 600 tokens, so most were "
+            "cut off. About seven in ten Qwen3.6 replies, and some from Qwen3.5 9B, were still reasoning at that point, so "
+            "the judge mostly marked Qwen3.6's notes and not its answers. The judge was Qwen3.6 35B A3B itself, and it gave "
+            "its own build anywhere from 56 to 89, so don't rank models by this. Three of the runs "
+            "went through Ollama with the same files. The last three columns average every run.", "", *april_table(store, detail=True), "",
+            "### May", "",
+            "The same questions and nine more, with full-length replies and thinking off. The judge was DeepSeek V4 Pro. "
+            "Many of its grades couldn't be read, so each score allows for which questions that build had graded. "
+            "Treat gaps of less than ten points as ties.", "", *may_table(store)]
 
 
 # -- everyday work -----------------------------------------------------------
@@ -1053,6 +1143,27 @@ def cards_section(store: Store) -> list[str]:
     return lines
 
 
+def study_label(item: dict) -> str:
+    build = item["build"]
+    return f"{build.build} ({item['org']})" if len(build.repos) > 1 else build.build
+
+
+def sizes_table(store: Store) -> list[str]:
+    """The September study in short: does a bigger file of the same model answer better?"""
+    rows = []
+    for item in sorted(store.showdown, key=lambda i: i["arm"]["artifact"]["disk_bytes"]):
+        arm, build = item["arm"], item["build"]
+        done = [arm["axes"].get(suite) for suite in SUITES]
+        count = sum(value is not None for value in done)
+        rate = {probe["probe"]: probe["gen_tps"] for probe in arm["throughput"] if probe["status"] == "ok"}
+        rows.append([build.model, study_label(item), f"{arm['artifact']['disk_bytes'] / 1e9:.1f}",
+                     f"{100 * arm['capability_index']:.1f}{'' if count == len(SUITES) else f' ({count} of {len(SUITES)})'}",
+                     *(f"{rate[size]:.1f}" if size in rate else "" for size in ("short", "long"))])
+    if not rows:
+        return ["No study runs."]
+    return table(["Model", "Build", "GB", "Average", "Tok/s", "Tok/s at 32K"], rows)
+
+
 def showdown_section(store: Store) -> list[str]:
     if not store.showdown:
         return []
@@ -1060,7 +1171,7 @@ def showdown_section(store: Store) -> list[str]:
     for item in store.showdown:
         arm, build = item["arm"], item["build"]
         build.dates.add(item["date"])
-        label = f"{build.build} ({item['org']})" if len(build.repos) > 1 else build.build
+        label = study_label(item)
         axes = arm["axes"]
         done = sum(axes.get(s) is not None for s in SUITES)
         rows.append([build.model, label, *(f"{axes[s]:.2f}" if axes.get(s) is not None else "—" for s in SUITES),
@@ -1085,9 +1196,39 @@ def stream_rows(store: Store) -> list[dict]:
     return found
 
 
+def speed_table(store: Store, detail: bool = False) -> list[str]:
+    """Every build in one row: the engine on its own, a server, and how fast llama.cpp reads a prompt."""
+    engine, reading, first = defaultdict(list), defaultdict(list), defaultdict(list)
+    for row in store.speed:
+        if not row["served"]:
+            engine[row["build"].file].append(row["tps"])
+        if row["reading"]:
+            reading[row["build"].file].append(row["reading"])
+    for row in store.first_mlx:
+        row["build"].dates.add(row["date"])
+        first[row["build"].file].append(row["tps"])
+    found = {entry["build"].file: (entry["build"], entry["tps"] if entry["served"] else None, max(entry["days"]))
+             for entry in lineup(store) if entry["tps"]}
+    for row in store.first_mlx:
+        found.setdefault(row["build"].file, (row["build"], None, row["date"]))
+    rows = []
+    for file, (build, served, day) in sorted(found.items(), key=lambda f: (f[1][0].model, f[1][0].gb or 0, f[0])):
+        build.dates.add(day)
+        alone = f"{statistics.median(engine[file]):.0f}" if file in engine else (
+            f"{statistics.median(first[file]):.0f} ‡" if file in first else "")
+        rows.append([build.model, build.build, size_text(build), alone, f"{served:.0f}" if served else "",
+                     f"{statistics.median(reading[file]):,.0f}" if file in reading else "", *([day_text(day)] if detail else ())])
+    return table(["Model", "Build", "GB", "Engine", "Server", "Reading", *(["Last tested"] if detail else ())], rows)
+
+
 def speed_section(store: Store) -> list[str]:
     lines = ["## Speed", "", "Tokens per second depend on the runtime, the prompt and what counts as a token, so compare "
-             "within a table and not between them."]
+             "within a table and not between them.", "",
+             "### Every build", "", "Tokens a second. Engine is the runtime on its own and Server is the latest figure through "
+             "an HTTP server, both while writing. Reading is how fast llama.cpp takes in a prompt.", "", *speed_table(store, detail=True)]
+    if store.first_mlx:
+        lines += ["", "‡ From April 22, my first MLX runs. The speed was saved but not the token count behind it. Repeats "
+                  "agreed within a few percent."]
     streams = stream_rows(store)
     if streams:
         rows = []
@@ -1144,7 +1285,8 @@ def speed_section(store: Store) -> list[str]:
                   f"About 1,000 generated tokens, one request at a time, {span([r['date'] for r in store.speed])}. "
                   "\"Engine\" calls the runtime directly (`llama-bench` for GGUF). \"Server\" goes through the HTTP API with a prompt of "
                   "about 100 tokens, which is closer to daily use. Figures are medians, with the lowest and highest in "
-                  "brackets after three or more runs. Most of these runs didn't record the thinking setting.", "",
+                  "brackets after three or more runs. Most of these runs didn't record the thinking setting. The Ollama "
+                  "rows ran the same GGUF files as llama.cpp.", "",
                   *table(["Model", "Build", "Runtime", "Last tested", "Engine tok/s", "Server tok/s", "First token",
                           "Runs"], rows, 4)]
     return lines
@@ -1158,30 +1300,6 @@ def spread(values: list[float]) -> str:
 
 
 # -- the page and the README table -------------------------------------------
-
-
-def glance(store: Store) -> list[str]:
-    """The December runs side by side."""
-    top = featured(store.work)
-    hard = {r["build"].file: r for r in newest(store.hard, lambda r: r["build"].file)}
-    asked = challenge_totals(store)
-    streams = {s["build"].file: s["row"] for s in stream_rows(store) if s["size"] == 1024}
-    rows = []
-    for run in top:
-        build = run["build"]
-        build.dates.add(run["date"])
-        solved = hard.get(build.file)
-        quiz, stream = asked.get(build.file), streams.get(build.file)
-        rows.append([
-            f"{build.model}, {build.build}", f"{run['stats']['macro']:.0%}",
-            f"{sum(r['passed'] is True for r in solved['rows'])}/{len(solved['rows'])}" if solved else "not run",
-            f"{quiz['right']}/{quiz['asked']}" if quiz else "not run",
-            f"{stream['output_tokens_per_second']:.0f}" if stream else "—",
-            f"{stream['time_to_first_answer_s']:.0f} s" if stream else "—",
-            f"{build.gb:.0f} GB" if build.gb else "—", day_text(run["date"]),
-        ])
-    return table(["Model", "Everyday work", "Hard problems", "Challenge questions", "Output tok/s", "First answer",
-                  "Weights", "Tested"], rows, 1)
 
 
 def repeat_note(store: Store) -> str:
@@ -1207,14 +1325,17 @@ def render(store: Store) -> str:
         "# Results", "",
         "Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory.", "",
         "`llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.", "",
-        *build_section(store), "", *short_section(store), "", *score_section(store), "",
-        "## Recent models", "",
-        "The December runs from just before the scores existed, in more detail.", "",
-        *glance(store), "",
-        "- **Everyday work** is a score over 15 tasks. **Hard problems** and **challenge questions** are counts of right "
-        "answers, and the challenge total depends on how many rounds a model has done.",
-        "- **Output tok/s** and **first answer** come from one long reply to a 1,000-token prompt with reasoning at its "
-        "highest setting. First answer is the wait while the model reasons.",
+        "## Scores", "",
+        "Models with a finished score, best first. The two scores are out of 100 and come from different tests, so compare "
+        "them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of "
+        "version 1.", "", *scores_table(store), "", *short_section(store), "", *score_section(store), "",
+        "## Earlier runs of the same tests", "",
+        "Version 1 grew out of these. They used the same kinds of test, with fewer tasks and other settings, so they're a "
+        "rough guide to the version 1 columns of the same name. **Everyday** is 15 tasks, **Hard** is 15 problems, "
+        "**Challenge** is 6 to 18 public questions, and **Small** averages eight short suites. The details are in "
+        "the sections below.", "", *earlier_table(store), "",
+        "- I haven't turned these into an estimated score. Only one model without a score has enough of the parts, and "
+        "where a model has both, single parts were up to 15 points apart.",
     ]
     if note := repeat_note(store):
         lines.append(f"- {note}")
@@ -1224,7 +1345,7 @@ def render(store: Store) -> str:
         "- A row is one build on one runtime with one thinking setting. Change any of those and the numbers move.",
         "- Tables group runs that can be compared. Settings, runtimes and tasks changed a lot during 2026, so numbers "
         "from different tables or dates usually can't be.",
-        "- Code does all the grading. No model judges another.",
+        "- Code does all the grading, except for the [written answers](#written-answers-graded-by-another-ai) from spring 2026.",
         "- MTP builds carry a small extra head that drafts tokens ahead to speed up output.",
         "- An unfinished run shows how far it got and no score. A server that failed to start isn't a result.",
         "", *work_section(store), "", *challenge_section(store), "", *hard_section(store),
@@ -1235,9 +1356,11 @@ def render(store: Store) -> str:
                   "Small sets that each test one ability. Good builds pass nearly all of them, so they are better at "
                   "showing what's broken than at ranking. [What each suite checks](BENCHMARKS.md#quality-evals).", "",
                   *focused]
-    lines += ["", *showdown_section(store), "", *speed_section(store)]
+    lines += ["", *showdown_section(store), "", *written_section(store), "", *speed_section(store)]
     used = sorted((b for b in store.catalog.builds if b.dates), key=lambda b: (b.model, b.build))
-    lines += ["", "## Builds tested", "", *table(
+    changed = {b.model: b.modified for b in used if b.modified}
+    lines += ["", "## Builds tested", "", *(f"- {model} is a modified model: {what}." for model, what in changed.items()), "",
+              *table(
         ["Model", "Build", "Weights", "Source", "First tested", "Last tested"],
         [[b.model, b.build, f"{b.gb:.1f} GB" if b.gb else "—",
           ", ".join(f"[{repo.split('/')[0]}](https://huggingface.co/{repo})" for repo in b.repos) or "—",
@@ -1246,16 +1369,19 @@ def render(store: Store) -> str:
         "", "## What isn't here", "",
         "- **llama.cpp server speeds from May 2026.** Every model read about 58 tok/s, whatever its size, so the server "
         "was probably still running a single model. The direct engine speeds from that month are fine.",
-        "- **MLX speeds from April 2026.** The token counts behind them weren't recorded, and some are impossible.",
+        "- **MLX speeds from April 23, 2026.** The script counted tokens wrongly, and some of its speeds are impossible.",
+        "- **A few MLX builds from April 2026.** I didn't record who published them, and several people have used the same names.",
         "- **Speeds estimated from word counts.** They can be far off.",
-        "- **Written answers scored by a cloud model in spring 2026.** That breaks the rule that code does the grading.",
+        "- **Two sessions of written answers, and a head-to-head, from May 2026.** One cut its replies short by mistake, one had "
+        "grades that couldn't be read, and the head-to-head gave every tie to the model listed first.",
         "- **Experiments with cache settings, speculative decoding and parallel requests.** They compare settings "
         "rather than models.", "",
     ]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
 
 
-README_TABLES = {"models": model_table}
+README_TABLES = {"scores": scores_table, "earlier": earlier_table, "sizes": sizes_table, "april": april_table,
+                 "may": may_table, "speed": speed_table}
 
 
 def readme_blocks(store: Store) -> dict[str, str]:
@@ -1319,7 +1445,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if changed else 0
     PAGE.write_text(page)
     README.write_text(readme)
-    print(f"Wrote {PAGE.relative_to(ROOT)} and the README table from {args.results}")
+    print(f"Wrote {PAGE.relative_to(ROOT)} and the README tables from {args.results}")
     return 0
 
 
