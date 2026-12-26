@@ -753,10 +753,11 @@ def _lineup_cells(entry: dict) -> list[str]:
         cells.append("" if share is None else f"{share:.0%}{' †' if earlier else ''}")
     rate = entry["tps"]
     return [*cells, "" if not rate else f"{rate:.0f}{'' if entry['served'] else ' *'}",
-            f"{entry['build'].gb:.0f} GB" if entry["build"].gb else ""]
+            f"{entry['build'].gb:.0f}" if entry["build"].gb else ""]
 
 
-LINEUP = ["Version 2", "Version 1", *hearth_score.GROUPS.values(), "Tokens/s", "Size"]
+# Short, so the README table fits GitHub's column. The groups are in version 1's order.
+LINEUP = ["V2", "V1", "Everyday", "Hard", "Tools", "Challenge", "Basics", "Tok/s", "GB"]
 
 
 def model_table(store: Store) -> list[str]:
@@ -788,7 +789,7 @@ def build_section(store: Store) -> list[str]:
         rows.append([entry["build"].model, entry["build"].build, *_lineup_cells(entry), day_text(max(entry["days"]))])
     return ["## Every model and build", "",
             f"{len(lead)} models in {len(rows)} builds. The two scores are out of 100 and come from different tests, so compare "
-            "them down a column, not across. Version 2 shows a model's best thinking level.", "",
+            "them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of version 1.", "",
             *table(["Model", "Build", *LINEUP, "Last tested"], rows), "",
             *(f"- {line}" for line in LINEUP_NOTES)]
 

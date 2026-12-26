@@ -6,58 +6,58 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 
 ## Every model and build
 
-20 models in 48 builds. The two scores are out of 100 and come from different tests, so compare them down a column, not across. Version 2 shows a model's best thinking level.
+20 models in 48 builds. The two scores are out of 100 and come from different tests, so compare them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of version 1.
 
-| Model | Build | Version 2 | Version 1 | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Tokens/s | Size | Last tested |
+| Model | Build | V2 | V1 | Everyday | Hard | Tools | Challenge | Basics | Tok/s | GB | Last tested |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B | MLX 4-bit | **97** | **95** | 96% | 100% | 96% | 94% | 87% | 33 | 20 GB | Dec 25, 2026 |
-| Qwen3.8 27B | GGUF Q5_K_M | **88** | **85** | 80% | 100% | 75% | 67% | 100% | 11 | 21 GB | Dec 25, 2026 |
-| Qwen3.8 27B | MLX oQ4 |  |  |  |  |  |  | 99% † | 17 | 17 GB | Nov 13, 2026 |
-| Qwen3.8 27B | MLX 4-bit |  |  |  |  |  |  | 98% † | 16 | 16 GB | Sep 19, 2026 |
-| Qwen3.8 27B | GGUF Q4_K_M |  |  |  |  |  |  | 94% † | 15 | 17 GB | Sep 19, 2026 |
-| Qwen3.8 27B | MLX 8-bit |  |  |  |  |  |  | 94% † | 9 | 30 GB | Sep 19, 2026 |
-| Qwen3.8 27B | GGUF Q6_K |  |  |  |  |  |  | 98% † |  | 24 GB | Sep 19, 2026 |
-| Qwen3.8 27B | MLX 5-bit |  |  |  |  |  |  | 98% † |  | 19 GB | Sep 19, 2026 |
-| Qwen3.8 27B | MLX 6-bit |  |  |  |  |  |  | 98% † |  | 23 GB | Sep 19, 2026 |
-| Qwen4 35B A3B | MLX oQ6e with MTP | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 GB | Dec 24, 2026 |
-| Qwen4 35B A3B | GGUF Q4_K_M |  |  | 100% † |  |  |  | 95% † | 52 | 36 GB | Dec 11, 2026 |
-| Gemma 4 12B | GGUF QAT Q4_0 | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 GB | Dec 24, 2026 |
-| Gemma 4 E4B | MLX 4-bit | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 GB | Dec 24, 2026 |
-| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 GB | Dec 19, 2026 |
-| Qwen3.6 35B A3B | GGUF UD-Q4_K_M |  |  |  |  |  |  | 96% † | 68 | 22 GB | Dec 4, 2026 |
-| Qwen3.6 35B A3B | MLX 4-bit |  |  |  |  |  |  |  | 68 | 20 GB | Aug 13, 2026 |
-| Qwen3.6 35B A3B | GGUF UD-Q4_K_XL with MTP |  |  |  |  |  |  |  | 56 | 23 GB | Jun 13, 2026 |
-| Qwen3.6 35B A3B | GGUF UD-Q6_K |  |  |  |  |  |  |  | 56 * | 29 GB | May 7, 2026 |
-| Qwen3.6 35B A3B | GGUF MXFP4 |  |  |  |  |  |  |  | 55 * | 22 GB | May 4, 2026 |
-| Qwen3.6 35B A3B | GGUF Q8_0 |  |  |  |  |  |  |  | 55 * | 37 GB | Apr 23, 2026 |
-| Granite 4.0 H Tiny | GGUF Q4_K_M |  |  |  |  |  |  |  | 105 * | 4 GB | May 8, 2026 |
-| Granite 4.0 H Tiny | MLX 4-bit |  |  |  |  |  |  |  | 102 | 4 GB | May 8, 2026 |
-| Granite 4.0 H Tiny | GGUF Q6_K |  |  |  |  |  |  |  | 99 * | 6 GB | May 6, 2026 |
-| Qwen3.5 35B A3B | MLX 4-bit |  |  |  |  |  |  |  | 99 | 20 GB | Jun 5, 2026 |
-| Qwen3.5 35B A3B | MLX 6-bit |  |  |  |  |  |  |  | 37 | 29 GB | Jun 13, 2026 |
-| Qwen3 Coder 30B A3B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 82 * | 18 GB | May 1, 2026 |
-| Gemma 4 26B A4B | MLX 4-bit |  |  |  |  |  |  |  | 76 | 15 GB | Jun 5, 2026 |
-| Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL |  |  |  |  |  |  |  | 75 | 14 GB | Jun 13, 2026 |
-| Gemma 4 26B A4B | GGUF UD-Q4_K_M |  |  |  |  |  |  |  | 59 * | 17 GB | May 8, 2026 |
-| Gemma 4 26B A4B | GGUF UD-Q6_K |  |  |  |  |  |  |  | 54 * | 23 GB | May 6, 2026 |
-| Qwen3 Coder Next | GGUF Q4_K_M |  |  |  |  |  |  |  | 56 * | 48 GB | Apr 23, 2026 |
-| Qwen3 Coder Next | GGUF UD-IQ3_S |  |  |  |  |  |  |  | 54 * | 30 GB | Apr 23, 2026 |
-| Qwen3 Coder Next | GGUF UD-IQ4_XS |  |  |  |  |  |  |  | 50 * | 38 GB | Apr 27, 2026 |
-| Qwen3 Coder Next | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 47 * | 50 GB | Apr 23, 2026 |
-| Qwen3.5 9B | GGUF Q4_K_M |  |  |  |  |  |  |  | 44 * | 6 GB | May 4, 2026 |
-| Granite 4.1 8B | GGUF Q6_K (imatrix) |  |  |  |  |  |  |  | 34 * | 7 GB | Apr 27, 2026 |
-| Devstral Small 2 24B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 17 * | 14 GB | Apr 27, 2026 |
-| Muse Glimmer 30B | MLX 4-bit |  |  |  |  |  |  |  | 17 | 19 GB | Aug 13, 2026 |
-| Muse Glimmer 30B | GGUF Q4_K_M |  |  |  |  |  |  |  | 16 | 17 GB | Nov 13, 2026 |
-| Qwen3.5 27B | MLX 4-bit |  |  |  |  |  |  |  | 15 | 16 GB | Jun 13, 2026 |
-| Qwen3.6 27B | GGUF Q4_K_M |  |  |  |  |  |  |  | 15 * | 16 GB | May 8, 2026 |
-| Qwen3.6 27B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 13 * | 18 GB | Apr 27, 2026 |
-| Qwen3.6 27B | GGUF Q6_K |  |  |  |  |  |  |  | 12 * | 22 GB | May 7, 2026 |
-| Qwen3.6 27B | GGUF Q8_0 |  |  |  |  |  |  |  | 10 * | 29 GB | Apr 23, 2026 |
-| Gemma 4 31B base | MLX 4-bit |  |  |  |  |  |  |  | 14 | 18 GB | May 8, 2026 |
-| Gemma 4 31B | GGUF Q4_K_M |  |  |  |  |  |  |  | 13 * | 18 GB | May 9, 2026 |
-| Gemma 4 31B | GGUF Q6_K |  |  |  |  |  |  |  | 10 * | 25 GB | May 6, 2026 |
-| Gemma 4 31B | MLX 4-bit |  |  |  |  |  |  |  | 9 | 18 GB | Jun 13, 2026 |
+| Muse Glimmer 1.5 30B | MLX 4-bit | **97** | **95** | 96% | 100% | 96% | 94% | 87% | 33 | 20 | Dec 25, 2026 |
+| Qwen3.8 27B | GGUF Q5_K_M | **88** | **85** | 80% | 100% | 75% | 67% | 100% | 11 | 21 | Dec 25, 2026 |
+| Qwen3.8 27B | MLX oQ4 |  |  |  |  |  |  | 99% † | 17 | 17 | Nov 13, 2026 |
+| Qwen3.8 27B | MLX 4-bit |  |  |  |  |  |  | 98% † | 16 | 16 | Sep 19, 2026 |
+| Qwen3.8 27B | GGUF Q4_K_M |  |  |  |  |  |  | 94% † | 15 | 17 | Sep 19, 2026 |
+| Qwen3.8 27B | MLX 8-bit |  |  |  |  |  |  | 94% † | 9 | 30 | Sep 19, 2026 |
+| Qwen3.8 27B | GGUF Q6_K |  |  |  |  |  |  | 98% † |  | 24 | Sep 19, 2026 |
+| Qwen3.8 27B | MLX 5-bit |  |  |  |  |  |  | 98% † |  | 19 | Sep 19, 2026 |
+| Qwen3.8 27B | MLX 6-bit |  |  |  |  |  |  | 98% † |  | 23 | Sep 19, 2026 |
+| Qwen4 35B A3B | MLX oQ6e with MTP | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 | Dec 24, 2026 |
+| Qwen4 35B A3B | GGUF Q4_K_M |  |  | 100% † |  |  |  | 95% † | 52 | 36 | Dec 11, 2026 |
+| Gemma 4 12B | GGUF QAT Q4_0 | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 | Dec 24, 2026 |
+| Gemma 4 E4B | MLX 4-bit | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 | Dec 24, 2026 |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 | Dec 19, 2026 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M |  |  |  |  |  |  | 96% † | 68 | 22 | Dec 4, 2026 |
+| Qwen3.6 35B A3B | MLX 4-bit |  |  |  |  |  |  |  | 68 | 20 | Aug 13, 2026 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_XL with MTP |  |  |  |  |  |  |  | 56 | 23 | Jun 13, 2026 |
+| Qwen3.6 35B A3B | GGUF UD-Q6_K |  |  |  |  |  |  |  | 56 * | 29 | May 7, 2026 |
+| Qwen3.6 35B A3B | GGUF MXFP4 |  |  |  |  |  |  |  | 55 * | 22 | May 4, 2026 |
+| Qwen3.6 35B A3B | GGUF Q8_0 |  |  |  |  |  |  |  | 55 * | 37 | Apr 23, 2026 |
+| Granite 4.0 H Tiny | GGUF Q4_K_M |  |  |  |  |  |  |  | 105 * | 4 | May 8, 2026 |
+| Granite 4.0 H Tiny | MLX 4-bit |  |  |  |  |  |  |  | 102 | 4 | May 8, 2026 |
+| Granite 4.0 H Tiny | GGUF Q6_K |  |  |  |  |  |  |  | 99 * | 6 | May 6, 2026 |
+| Qwen3.5 35B A3B | MLX 4-bit |  |  |  |  |  |  |  | 99 | 20 | Jun 5, 2026 |
+| Qwen3.5 35B A3B | MLX 6-bit |  |  |  |  |  |  |  | 37 | 29 | Jun 13, 2026 |
+| Qwen3 Coder 30B A3B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 82 * | 18 | May 1, 2026 |
+| Gemma 4 26B A4B | MLX 4-bit |  |  |  |  |  |  |  | 76 | 15 | Jun 5, 2026 |
+| Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL |  |  |  |  |  |  |  | 75 | 14 | Jun 13, 2026 |
+| Gemma 4 26B A4B | GGUF UD-Q4_K_M |  |  |  |  |  |  |  | 59 * | 17 | May 8, 2026 |
+| Gemma 4 26B A4B | GGUF UD-Q6_K |  |  |  |  |  |  |  | 54 * | 23 | May 6, 2026 |
+| Qwen3 Coder Next | GGUF Q4_K_M |  |  |  |  |  |  |  | 56 * | 48 | Apr 23, 2026 |
+| Qwen3 Coder Next | GGUF UD-IQ3_S |  |  |  |  |  |  |  | 54 * | 30 | Apr 23, 2026 |
+| Qwen3 Coder Next | GGUF UD-IQ4_XS |  |  |  |  |  |  |  | 50 * | 38 | Apr 27, 2026 |
+| Qwen3 Coder Next | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 47 * | 50 | Apr 23, 2026 |
+| Qwen3.5 9B | GGUF Q4_K_M |  |  |  |  |  |  |  | 44 * | 6 | May 4, 2026 |
+| Granite 4.1 8B | GGUF Q6_K (imatrix) |  |  |  |  |  |  |  | 34 * | 7 | Apr 27, 2026 |
+| Devstral Small 2 24B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 17 * | 14 | Apr 27, 2026 |
+| Muse Glimmer 30B | MLX 4-bit |  |  |  |  |  |  |  | 17 | 19 | Aug 13, 2026 |
+| Muse Glimmer 30B | GGUF Q4_K_M |  |  |  |  |  |  |  | 16 | 17 | Nov 13, 2026 |
+| Qwen3.5 27B | MLX 4-bit |  |  |  |  |  |  |  | 15 | 16 | Jun 13, 2026 |
+| Qwen3.6 27B | GGUF Q4_K_M |  |  |  |  |  |  |  | 15 * | 16 | May 8, 2026 |
+| Qwen3.6 27B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 13 * | 18 | Apr 27, 2026 |
+| Qwen3.6 27B | GGUF Q6_K |  |  |  |  |  |  |  | 12 * | 22 | May 7, 2026 |
+| Qwen3.6 27B | GGUF Q8_0 |  |  |  |  |  |  |  | 10 * | 29 | Apr 23, 2026 |
+| Gemma 4 31B base | MLX 4-bit |  |  |  |  |  |  |  | 14 | 18 | May 8, 2026 |
+| Gemma 4 31B | GGUF Q4_K_M |  |  |  |  |  |  |  | 13 * | 18 | May 9, 2026 |
+| Gemma 4 31B | GGUF Q6_K |  |  |  |  |  |  |  | 10 * | 25 | May 6, 2026 |
+| Gemma 4 31B | MLX 4-bit |  |  |  |  |  |  |  | 9 | 18 | Jun 13, 2026 |
 
 - Blank means that test hasn't been run on that build.
 - † An earlier run of the same kind of test, before the scores existed. Treat it as a rough guide.

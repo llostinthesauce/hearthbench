@@ -24,32 +24,32 @@ Five local models, scored out of 100 on two tests. Code does all the grading. Th
 
 <!-- results:models:start -->
 
-| Model | Version 2 | Version 1 | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Tokens/s | Size |
+| Model | V2 | V1 | Everyday | Hard | Tools | Challenge | Basics | Tok/s | GB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B | **97** | **95** | 96% | 100% | 96% | 94% | 87% | 33 | 20 GB |
-| Qwen3.8 27B | **88** | **85** | 80% | 100% | 75% | 67% | 100% | 11 | 21 GB |
-| Qwen4 35B A3B | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 GB |
-| Gemma 4 12B | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 GB |
-| Gemma 4 E4B | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 GB |
-| NemoChonk Nano 95B A7B Preview |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 GB |
-| Qwen3.6 35B A3B |  |  |  |  |  |  | 96% † | 68 | 22 GB |
-| Granite 4.0 H Tiny |  |  |  |  |  |  |  | 102 | 4 GB |
-| Qwen3.5 35B A3B |  |  |  |  |  |  |  | 99 | 20 GB |
-| Qwen3 Coder 30B A3B |  |  |  |  |  |  |  | 82 * | 18 GB |
-| Gemma 4 26B A4B |  |  |  |  |  |  |  | 75 | 14 GB |
-| Qwen3 Coder Next |  |  |  |  |  |  |  | 54 * | 30 GB |
-| Qwen3.5 9B |  |  |  |  |  |  |  | 44 * | 6 GB |
-| Granite 4.1 8B |  |  |  |  |  |  |  | 34 * | 7 GB |
-| Devstral Small 2 24B |  |  |  |  |  |  |  | 17 * | 14 GB |
-| Muse Glimmer 30B |  |  |  |  |  |  |  | 16 | 17 GB |
-| Qwen3.5 27B |  |  |  |  |  |  |  | 15 | 16 GB |
-| Qwen3.6 27B |  |  |  |  |  |  |  | 15 * | 16 GB |
-| Gemma 4 31B base |  |  |  |  |  |  |  | 14 | 18 GB |
-| Gemma 4 31B |  |  |  |  |  |  |  | 9 | 18 GB |
+| Muse Glimmer 1.5 30B | **97** | **95** | 96% | 100% | 96% | 94% | 87% | 33 | 20 |
+| Qwen3.8 27B | **88** | **85** | 80% | 100% | 75% | 67% | 100% | 11 | 21 |
+| Qwen4 35B A3B | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 |
+| Gemma 4 12B | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 |
+| Gemma 4 E4B | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 |
+| NemoChonk Nano 95B A7B Preview |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 |
+| Qwen3.6 35B A3B |  |  |  |  |  |  | 96% † | 68 | 22 |
+| Granite 4.0 H Tiny |  |  |  |  |  |  |  | 102 | 4 |
+| Qwen3.5 35B A3B |  |  |  |  |  |  |  | 99 | 20 |
+| Qwen3 Coder 30B A3B |  |  |  |  |  |  |  | 82 * | 18 |
+| Gemma 4 26B A4B |  |  |  |  |  |  |  | 75 | 14 |
+| Qwen3 Coder Next |  |  |  |  |  |  |  | 54 * | 30 |
+| Qwen3.5 9B |  |  |  |  |  |  |  | 44 * | 6 |
+| Granite 4.1 8B |  |  |  |  |  |  |  | 34 * | 7 |
+| Devstral Small 2 24B |  |  |  |  |  |  |  | 17 * | 14 |
+| Muse Glimmer 30B |  |  |  |  |  |  |  | 16 | 17 |
+| Qwen3.5 27B |  |  |  |  |  |  |  | 15 | 16 |
+| Qwen3.6 27B |  |  |  |  |  |  |  | 15 * | 16 |
+| Gemma 4 31B base |  |  |  |  |  |  |  | 14 | 18 |
+| Gemma 4 31B |  |  |  |  |  |  |  | 9 | 18 |
 
 <!-- results:models:end -->
 
-Version 2 shows a model's best thinking level. The five columns after version 1 are the parts of that test. The two scores come from different tests, so compare them down a column, not across.
+V2 and V1 are the two scores, and V2 shows a model's best thinking level. They come from different tests, so compare them down a column, not across. Everyday to Basics are the parts of version 1. Tok/s is output speed, and GB is the size on disk.
 
 Blank means that test hasn't been run on that model. † is an earlier run of the same kind of test, so it's a rough guide. \* is the speed of the engine on its own, without a server.
 

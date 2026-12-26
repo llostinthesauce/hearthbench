@@ -216,7 +216,7 @@ def test_the_committed_page_and_readme_only_name_listed_builds():
 def test_the_readme_tables_are_the_ones_on_the_results_page():
     page, tables = log.PAGE.read_text(), [block.strip() for block in committed_blocks()]
     rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in tables[0].splitlines()[2:]]
-    assert len(tables) == 1 and tables[0].startswith("| Model | Version 2 | Version 1 |")
+    assert len(tables) == 1 and tables[0].startswith("| Model | V2 | V1 |")
     # One row for every model on the results page, and no row twice.
     section = page[page.index("## Every model and build"): page.index("## Hearthbench score v2")]
     models = {line.split("|")[1].strip() for line in section.splitlines() if line.startswith("| ")} - {"Model"}
@@ -453,6 +453,8 @@ def test_every_model_gets_one_row_with_whatever_is_known(tmp_path, catalog):
     # The scored model leads, at its best thinking level. Older runs are marked, and missing tests stay blank.
     assert len(lines) == 4 and "| Fixture 20B | **100** |  | 100% † | 100% † |" in lines[2]
     assert "| Fixture 9B |  |  | 50% † |  |" in lines[3]
+    titles = list(log.hearth_score.GROUPS.values())
+    assert all(title.startswith(short) for title, short in zip(titles, log.LINEUP[2:7], strict=True))
     section = "\n".join(log.build_section(store))
     assert "2 models in 2 builds" in section and "| Fixture 9B | GGUF Q4_K_M |" in section
     assert log.page_problems("\n".join([*lines, "", section]), catalog) == []
