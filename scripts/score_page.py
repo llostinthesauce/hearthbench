@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build docs/index.html, the interactive page for score version 2, and its picture for the README.
+"""Draw docs/images/v2.png, the README's picture of score version 2, and docs/index.html, an interactive version.
 
 It uses the same stored runs and the same published list as `llm results`. Only the numbers named in
 `numbers` go into the page: no answers, prompts, file names or tool calls. Run it after `llm results`:

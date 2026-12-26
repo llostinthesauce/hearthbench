@@ -4,7 +4,7 @@ One number out of 100 for how well a model does the work in this repo, on your o
 
 **100 means full marks on a fixed set of 174 tasks.** It isn't scaled to a cloud model, so a score won't move because someone released something new. Speed is measured in the same run and shown beside the score, never inside it.
 
-This page is about version 1, which is final. [Version 2](#version-2-draft) is a shorter draft that tests every thinking level.
+There are two versions. Most of this page is about version 1, the full test. [Version 2](#version-2) is shorter and harder, and tests every thinking level.
 
 ## Run it
 
@@ -81,7 +81,7 @@ A version is frozen. Its tasks, prompts, seeds, weights, limits and grading are 
 
 Anything that could move a score means a new version, and versions are never ranked together. Runs from before the score existed don't get one, because they used different tasks and limits.
 
-## Version 2 (draft)
+## Version 2
 
 Version 1 takes hours on a slow model and only tests the highest thinking level. Version 2 asks fewer, harder questions, and asks them again at every level a model has.
 
@@ -92,12 +92,12 @@ Version 1 takes hours on a slow model and only tests the highest thinking level.
 - **Thinking levels come from the model's card,** and a run checks that the server passes them on before it asks anything.
 
 ```bash
-llm bench score --model gemma4e4b --draft                 # every level, three rounds
-llm bench score --model gemma4e4b --draft --rounds 1      # a first look
-llm bench score --model gemma4e4b --draft --minutes 60    # stop after an hour and resume later
-.venv/bin/python scripts/score_page.py                    # rebuild the interactive page and its picture
+llm bench score --model gemma4e4b --v2                 # every level, three rounds
+llm bench score --model gemma4e4b --v2 --rounds 1      # a first look
+llm bench score --model gemma4e4b --v2 --minutes 60    # stop after an hour and resume later
+.venv/bin/python scripts/score_page.py                 # redraw the picture and the interactive page
 ```
 
-It's a draft, so its questions and rules can still change, and scores would change with them. One rule already has: an agent task asks for a single try at an outdated edit, and a try that came late used to cost the whole task. The results page grades stored answers again under the current rule.
+Version 2 is frozen too. A test fails when its questions or grading change, and the results page only shows runs that match. One rule was fixed after the first runs: an agent task asks for a single try at an outdated edit, and a try that came late used to cost the whole task. Those answers were graded again under the fixed rule.
 
 It's a different and harder test than version 1, so the two scores can't be compared.

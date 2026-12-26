@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild docs/RESULTS.md and the README results tables from stored runs.
+"""Rebuild docs/RESULTS.md and the README results table from stored runs.
 
     llm results            # rewrite both from results/
     llm results --check    # exit 1 if either is out of date
@@ -34,6 +34,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import hearth_score  # noqa: E402
+import short_score  # noqa: E402
 import work_report  # noqa: E402
 
 BUILDS = ROOT / "configs" / "results_models.json"
@@ -185,7 +186,7 @@ def claimed_locally(catalog: Catalog, path: Path = LOCAL_CATALOG) -> list[str]:
 
 def page_problems(text: str, catalog: Catalog) -> list[str]:
     """Names and links that aren't on the published list."""
-    pairs, combined, links = set(), set(), set()
+    pairs, combined, links = set(), {item.model for item in catalog.builds if item.listed}, set()
     for item in catalog.builds:
         if not item.listed:
             continue
@@ -297,7 +298,7 @@ class Store:
         if isinstance(manifest, dict) and str(manifest.get("suite", "")).startswith("score-"):
             self._score(path, manifest)
             return
-        if isinstance(manifest, dict) and manifest.get("suite") == "short-draft":
+        if isinstance(manifest, dict) and manifest.get("suite") in short_score.SUITES:
             self._short(path, manifest)
             return
         if not isinstance(manifest, dict) or manifest.get("suite") not in ("work-v1", "challenge-v1"):
@@ -335,10 +336,11 @@ class Store:
 
     def _short(self, path: Path, manifest: dict) -> None:
         """A version 2 run, graded again under today's rules. A level with no finished round is left out."""
-        import short_score
-
         rows = [short_score.regrade(row) for file in sorted(path.parent.glob("run-*.jsonl")) for row in read_lines(file)]
         if not rows or not (build := self._build(manifest["model"])):
+            return
+        if manifest["fingerprint"] not in short_score.FINGERPRINTS:
+            self.other_versions += 1
             return
         by_level = {level: [r for r in rows if r["level"] == level] for level in manifest["levels"]}
         levels = {level: short_score.summarize(mine) for level, mine in by_level.items()}
@@ -537,7 +539,7 @@ def score_text(run: dict) -> str:
 
 
 def score_glance(store: Store) -> list[str]:
-    """Finished scores, for the README and the top of the page."""
+    """Finished scores, best first."""
     rows = []
     for run in (r for r in best_known(store) if r["complete"]):
         rate = run["speed"].get("output_tokens_per_second")
@@ -596,6 +598,13 @@ def score_section(store: Store) -> list[str]:
 
 # -- version 2 ---------------------------------------------------------------
 
+# Version 1's kinds of test, and the name each had in the runs before it.
+EARLIER = {"work": "work", "hard": "hard", "challenge": "challenge", "basics": "small"}
+LINEUP_NOTES = (
+    "Blank means that test hasn't been run on that build.",
+    "† An earlier run of the same kind of test, before the scores existed. Treat it as a rough guide.",
+    "\\* Speed of the engine on its own, without a server.",
+)
 LEVELS = {"off": "Off", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "on": "On"}
 
 
@@ -614,7 +623,7 @@ def short_score_text(result: dict, planned: int) -> str:
 
 
 def short_glance(store: Store) -> list[str]:
-    """One row per model with every thinking level side by side, for the README and the results page."""
+    """One row per model with every thinking level side by side."""
     runs = short_runs(store)
     if not runs:
         return ["No model has finished a round of version 2 yet."]
@@ -635,14 +644,12 @@ def short_section(store: Store) -> list[str]:
     runs = short_runs(store)
     if not runs:
         return []
-    import short_score
-
     lines = [
-        "## Hearthbench score v2 (draft)", "", *short_glance(store), "",
+        f"## Hearthbench score {short_score.VERSION}", "", *short_glance(store), "",
         f"Twelve kinds of question, asked {short_score.ROUNDS} times each with new numbers, at every thinking level a model "
         "has. Every kind is worth the same, and partly right answers earn part of the points. A model's best level is in "
-        "bold. The ± is a rough 95% range, so treat levels whose ranges overlap as a tie. It's a draft, so the questions "
-        "can still change. **Don't compare these with version 1 scores.** It's a different and harder test.", "",
+        "bold. The ± is a rough 95% range, so treat levels whose ranges overlap as a tie. "
+        "**Don't compare these with version 1 scores.** It's a different and harder test.", "",
         "How each level went. Time and tokens cover all the questions at that level. A reply cut off by the "
         f"{short_score.REPLY_TOKENS:,}-token limit gets no points.", ""]
     rows, kinds = [], []
@@ -707,25 +714,83 @@ def older(store: Store) -> list[dict]:
     return list(found.values())
 
 
-def history(store: Store) -> list[str]:
-    """One row per model: the build with the most kinds of result, then the smallest, so most speeds are for 4-bit builds."""
-    parts = ("small", "work", "hard", "challenge")
-    by_model = defaultdict(list)
+def lineup(store: Store) -> list[dict]:
+    """Every build with both scores, percent right by kind of test, and speed.
+
+    A version 1 run fills in the kinds. Without one, earlier runs of the same kinds of test do, marked as earlier.
+    """
+    found = {}
     for entry in older(store):
+        kinds = {name: (entry[old][1], True) for name, old in EARLIER.items() if old in entry}
+        found[entry["build"].file] = dict(build=entry["build"], days=set(entry["dates"]), v1=None, v2=None, kinds=kinds,
+                                          tps=entry["tps"], served=entry["served"])
+
+    def entry_for(run: dict) -> dict:
+        blank = dict(build=run["build"], days=set(), v1=None, v2=None, kinds={}, tps=None, served=True)
+        entry = found.setdefault(run["build"].file, blank)
+        entry["days"].add(run["date"])
+        return entry
+
+    for run in reversed([run for run in best_known(store) if run["complete"]]):  # the best one is written last
+        entry_for(run).update(v1=run["score"], kinds={name: (share, False) for name, share in run["groups"].items()})
+        if rate := run["speed"].get("output_tokens_per_second"):
+            found[run["build"].file].update(tps=rate, served=True)
+    for run in short_runs(store):
+        if run["complete"]:
+            entry_for(run)["v2"] = max(level["score"] for level in run["levels"].values())
+    return list(found.values())
+
+
+def _rank(entry: dict) -> tuple:
+    """Scored models first, best at the top. Then whatever has the most results, then the fastest."""
+    return (entry["v2"] or -1, entry["v1"] or -1, len(entry["kinds"]), entry["tps"] or 0)
+
+
+def _lineup_cells(entry: dict) -> list[str]:
+    cells = [f"**{entry[version]:.0f}**" if entry[version] is not None else "" for version in ("v2", "v1")]
+    for name in hearth_score.GROUPS:
+        share, earlier = entry["kinds"].get(name, (None, False))
+        cells.append("" if share is None else f"{share:.0%}{' †' if earlier else ''}")
+    rate = entry["tps"]
+    return [*cells, "" if not rate else f"{rate:.0f}{'' if entry['served'] else ' *'}",
+            f"{entry['build'].gb:.0f} GB" if entry["build"].gb else ""]
+
+
+LINEUP = ["Version 2", "Version 1", *hearth_score.GROUPS.values(), "Tokens/s", "Size"]
+
+
+def model_table(store: Store) -> list[str]:
+    """One row per model for the README: the build with the most results, then the smallest."""
+    by_model = defaultdict(list)
+    for entry in lineup(store):
         by_model[entry["build"].model].append(entry)
+    best = [max(entries, key=lambda e: (e["v2"] or -1, e["v1"] or -1, len(e["kinds"]), e["served"], -(e["build"].gb or 0)))
+            for entries in by_model.values()]
+    best.sort(key=lambda e: e["build"].model)
+    best.sort(key=_rank, reverse=True)
+    return table(["Model", *LINEUP], [[entry["build"].model, *_lineup_cells(entry)] for entry in best], 1)
+
+
+def build_section(store: Store) -> list[str]:
+    """Every build of every model."""
+    entries = lineup(store)
+    lead = {}
+    for entry in entries:
+        name = entry["build"].model
+        lead[name] = max(lead.get(name, (-1,)), _rank(entry))
+    entries.sort(key=lambda e: e["build"].build)
+    entries.sort(key=_rank, reverse=True)
+    entries.sort(key=lambda e: e["build"].model)
+    entries.sort(key=lambda e: lead[e["build"].model], reverse=True)
     rows = []
-    for model, entries in by_model.items():
-        best = max(entries, key=lambda e: (sum(part in e for part in parts), e["served"], -(e["build"].gb or 0)))
-        build, days = best["build"], {day for e in entries for day in e["dates"]}
-        build.dates |= best["dates"]
-        rate = f"{best['tps']:.0f}{'' if best['served'] else ' *'}" if best["tps"] else "—"
-        rows.append((max(days), [model, build.build, len(entries),
-                                 *(f"{best[part][1]:.0%}" if part in best else "—" for part in parts), rate,
-                                 f"{build.gb:.0f} GB" if build.gb else "—", day_text(max(days))]))
-    rows.sort(key=lambda r: r[1][0])
-    rows.sort(key=lambda r: r[0], reverse=True)
-    return table(["Model", "Build", "Builds tried", "Small tests", "Everyday work", "Hard problems",
-                  "Challenge questions", "Output tok/s", "Weights", "Last run"], [row for _, row in rows], 2)
+    for entry in entries:
+        entry["build"].dates |= entry["days"]
+        rows.append([entry["build"].model, entry["build"].build, *_lineup_cells(entry), day_text(max(entry["days"]))])
+    return ["## Every model and build", "",
+            f"{len(lead)} models in {len(rows)} builds. The two scores are out of 100 and come from different tests, so compare "
+            "them down a column, not across. Version 2 shows a model's best thinking level.", "",
+            *table(["Model", "Build", *LINEUP, "Last tested"], rows), "",
+            *(f"- {line}" for line in LINEUP_NOTES)]
 
 
 # -- everyday work -----------------------------------------------------------
@@ -1088,11 +1153,11 @@ def spread(values: list[float]) -> str:
     return f"{middle} ({min(values):.1f}–{max(values):.1f})" if len(values) >= 3 else middle
 
 
-# -- the page and the README tables ------------------------------------------
+# -- the page and the README table -------------------------------------------
 
 
 def glance(store: Store) -> list[str]:
-    """The short table shared by the README and the top of the page."""
+    """The December runs side by side."""
     top = featured(store.work)
     hard = {r["build"].file: r for r in newest(store.hard, lambda r: r["build"].file)}
     asked = challenge_totals(store)
@@ -1139,17 +1204,9 @@ def render(store: Store) -> str:
         "Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory. It covers stock "
         "public releases and plain conversions of them.", "",
         "`llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.", "",
-        *short_section(store), "", *score_section(store), "",
-        "## Before the score", "",
-        "Published runs from before the score existed, one row per model, using the build with the most results. They "
-        "used different tasks and settings, so they don't count towards either score. Everything is a percentage of what "
-        "that model was asked. A dash means there's no full result.", "",
-        *history(store), "",
-        "- **Small tests** averages eight short sets, such as tool calls, reasoning and finding a fact. It needs at least "
-        "six of them.",
-        "- **Output tok/s** is the latest speed through a server. A star marks a speed measured on the engine alone.", "",
+        *build_section(store), "", *short_section(store), "", *score_section(store), "",
         "## Recent models", "",
-        "The December runs from that list, in more detail.", "",
+        "The December runs from just before the scores existed, in more detail.", "",
         *glance(store), "",
         "- **Everyday work** is a score over 15 tasks. **Hard problems** and **challenge questions** are counts of right "
         "answers, and the challenge total depends on how many rounds a model has done.",
@@ -1195,7 +1252,7 @@ def render(store: Store) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
 
 
-README_TABLES = {"v2": short_glance, "v1": score_glance, "history": history}
+README_TABLES = {"models": model_table}
 
 
 def readme_blocks(store: Store) -> dict[str, str]:
@@ -1259,7 +1316,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if changed else 0
     PAGE.write_text(page)
     README.write_text(readme)
-    print(f"Wrote {PAGE.relative_to(ROOT)} and the README tables from {args.results}")
+    print(f"Wrote {PAGE.relative_to(ROOT)} and the README table from {args.results}")
     return 0
 
 

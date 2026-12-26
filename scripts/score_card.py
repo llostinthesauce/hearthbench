@@ -26,14 +26,14 @@ import results_log  # noqa: E402
 
 TARGET = results_log.ROOT / "docs" / "images" / "scorecard.png"
 MOST = 6                                    # more columns than this stop being readable in a README
-WIDTH, SCALE = 1200, 2
-SIDE, EDGE, PLOT = 246, 44, 316             # label column, page margin, height of the score plot
+WIDTH, SCALE = 1000, 2                      # a README shrinks pictures, so a narrow one keeps its text readable
+SIDE, EDGE, PLOT = 224, 40, 300             # label column, page margin, height of the score plot
 ABOUT = {
-    "work": "Code review, data, judging evidence",
+    "work": "Code review, data, evidence",
     "hard": "Agent, logic and math problems",
     "tools": "Tool calls and multi-step jobs",
-    "challenge": "Sampled from public benchmarks",
-    "basics": "Reasoning, long context, instructions",
+    "challenge": "From public benchmarks",
+    "basics": "Reasoning, long documents",
 }
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
            "/Applications/Chromium.app/Contents/MacOS/Chromium", "google-chrome", "chromium", "chrome")
@@ -48,9 +48,9 @@ h1 { font-size: 42px; font-weight: 700; line-height: 1.1; letter-spacing: -0.012
 .intro { color: var(--quiet); font-size: 18px; margin-top: 8px; }
 .row { display: grid; grid-template-columns: SIDEpx repeat(COUNT, 1fr); }
 .heads { margin-top: 30px; align-items: end; }
-.heads b { display: block; font-size: 17.5px; font-weight: 700; line-height: 1.2; }
+.heads b { display: block; font-size: 17px; font-weight: 700; line-height: 1.2; }
 .heads span, .about { color: var(--quiet); font-size: 14.5px; }
-.heads > div, .cell { padding-left: 22px; }
+.heads > div, .cell { padding-left: 14px; }
 .plot { position: relative; height: PLOTpx; margin-top: 16px; }
 .plot svg { position: absolute; inset: 0; }
 .note { position: absolute; left: 0; top: 0; width: 186px; text-wrap: balance; }
@@ -60,7 +60,7 @@ h1 { font-size: 42px; font-weight: 700; line-height: 1.1; letter-spacing: -0.012
 .name { font-size: 17.5px; font-weight: 600; line-height: 1.25; }
 .value { font-size: 21px; font-weight: 500; line-height: 1.2; }
 .best .value { font-weight: 700; }
-.meter { height: 6px; width: 128px; margin-top: 6px; border-radius: 3px; background: var(--track); }
+.meter { height: 6px; width: 112px; margin-top: 6px; border-radius: 3px; background: var(--track); }
 .meter i { display: block; height: 6px; border-radius: 3px; background: var(--ash); }
 .best .meter i { background: var(--ember); }
 .table .plain { padding: 7px 0 8px; }
@@ -90,7 +90,7 @@ def plot(runs: list[dict]) -> str:
                    f'fill="var(--quiet)">{tick}</text>')
     step = (inner - SIDE) / len(runs)
     for n, run in enumerate(runs):
-        x, high, base = SIDE + step * n + 33, y(run["score"] + run["margin"]), y(run["score"] - run["margin"])
+        x, high, base = SIDE + step * n + 25, y(run["score"] + run["margin"]), y(run["score"] - run["margin"])
         middle = (y(run["score"]) - high) / (base - high) if base > high else 0.5
         out.append(f'<linearGradient id="glow{n}" x1="0" x2="0" y1="0" y2="1">{glow.format(f"{middle:.3f}")}</linearGradient>'
                    f'<rect x="{x - 11:.1f}" y="{high:.1f}" width="22" height="{base - high:.1f}" rx="11" fill="url(#glow{n})"/>'
@@ -132,14 +132,14 @@ def card(runs: list[dict]) -> str:
     for word, value in (("WIDTH", WIDTH), ("EDGE", EDGE), ("SIDE", SIDE), ("PLOT", PLOT), ("COUNT", len(runs))):
         style = style.replace(word, str(value))
     tested = results_log.day_text(max(run["date"] for run in runs))
-    return f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Hearthbench scores</title>
+    return f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Hearthbench version 1</title>
 <style>{style}</style><body>
-<h1>Hearthbench scores</h1>
-<p class="intro">Local models on one MacBook Pro with an M5 Pro and 64 GB. {tasks} tasks graded by code, each model at its highest thinking setting.</p>
+<h1>Hearthbench version 1</h1>
+<p class="intro">{tasks} tasks graded by code, each model at its highest thinking level, on one MacBook Pro (M5 Pro, 64 GB).</p>
 <div class="row heads"><div></div>{heads}</div>
 <div class="plot"><div class="note"><b>Score out of 100</b><span class="about">Bars show the likely range. Where two overlap, call it a tie.</span></div>{plot(runs)}</div>
 <div class="table">{"".join(rows)}</div>
-<div class="foot"><span><i class="key"></i>Best in the row</span><span>Score {hearth_score.VERSION}, last tested {text(tested)}</span><span>github.com/llostinthesauce/hearthbench</span></div>
+<div class="foot"><span><i class="key"></i>Best in the row</span><span>Last tested {text(tested)}</span><span>github.com/llostinthesauce/hearthbench</span></div>
 </body></html>"""
 
 

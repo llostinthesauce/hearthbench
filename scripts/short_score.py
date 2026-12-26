@@ -1,6 +1,6 @@
-"""The short score: twelve kinds of question, asked up to three times each, at every thinking level.
+"""Score version 2: twelve kinds of question, asked up to three times each, at every thinking level.
 
-This is a draft of score version 2, so nothing is frozen and the questions can still change.
+It's frozen: a change that could move a score belongs in version 3.
 
 A round asks one question of every kind. Later rounds use new numbers, so they narrow the
 margin without asking anything twice. Every kind is worth the same. Each thinking level gets
@@ -30,8 +30,9 @@ from requests import RequestException
 
 service = bench_work.service
 
-VERSION = "v2 draft"
-SUITE = "short-draft"
+VERSION = "v2"
+SUITE = "short"
+SUITES = (SUITE, "short-draft")  # the first runs used the second name
 SEED = "short-1"
 ROUNDS = 3  # one is only a first look
 REPLY_TOKENS = 16384  # per reply, thinking included
@@ -39,6 +40,13 @@ CONTEXT_TOKENS = 49152  # the long document plus a full reply
 TIMEOUT_S = 2400  # long enough to use the whole reply limit at 7 tokens a second
 TOOL_TURNS = 40
 GIVE_UP_AFTER = 3  # failed requests in a row
+
+# Every fingerprint whose runs count as this version, newest last. Add one only when no grade can change.
+FINGERPRINTS = (
+    "f12322063bdaa9769de1d8d6b82f3a13e04a2912fee6acd872781568a8cca873",  # graded again by `regrade`
+    "90cc44427882d72a2e61e78a9598a09aab24dd3eb982c1421a84c57a7ed4c6e7",
+)
+ARITHMETIC = "97af10d982929a57eddc17de97c46c221ad6c1715c7c831954f4973798ae9f8b"
 
 GROUPS = {
     "Everyday work": {"records": "Adding up records", "changes": "Changing plans", "evidence": "What's proven",
@@ -259,7 +267,7 @@ def describe(results: dict[str, dict], name: str) -> str:
     def scored(cell):
         return lambda result: cell(result) if result["rounds"] else "-"
 
-    lines = [f"Short score ({VERSION}) for {name}", "", f"  {'Thinking':<24}" + "".join(f"{level:>10}" for level in results),
+    lines = [f"Hearthbench score {VERSION} for {name}", "", f"  {'Thinking':<24}" + "".join(f"{level:>10}" for level in results),
              row("Score", scored(lambda r: f"{r['score']:.0f}")),
              row("Give or take", lambda r: f"{r['margin']:.0f}" if r["margin"] else "-"),
              row("Rounds finished", lambda r: r["rounds"]), ""]
@@ -280,13 +288,23 @@ def describe(results: dict[str, dict], name: str) -> str:
 
 
 def fingerprint() -> str:
-    """Changes when a question, a grader or the way it's asked does, so a run can't mix two drafts."""
+    """Changes when a question, a grader or the way it's asked does, so a run can't mix two versions."""
     from evals.agentic import local_tasks, runner, tasks, workspace
     from evals.offline import niah, short_tests
 
     code = [Path(module.__file__).read_text() for module in (short_tests, niah, local_tasks, runner, tasks, workspace)]
     code += [inspect.getsource(item) for item in (use_tools, ask, set_thinking)]
     return sha256("\n".join([*code, SEED, str(REPLY_TOKENS), *AGENTS, repr((LEVELS, OFF_SAMPLING))]).encode()).hexdigest()
+
+
+def arithmetic() -> str:
+    """Changes when the code that turns graded answers into a score does."""
+    from evals import core
+    from evals.agentic import eval as agent_eval
+
+    code = [Path(agent_eval.__file__).read_text()]
+    code += [inspect.getsource(item) for item in (core._parse_tool_calls, bench_score.state, regrade, summarize)]
+    return sha256("\n".join([*code, repr(GROUPS), str(ROUNDS)]).encode()).hexdigest()
 
 
 # -- running -----------------------------------------------------------------
@@ -296,12 +314,12 @@ def run(args, config: dict) -> None:
     manifest, output = None, args.resume and Path(args.resume).resolve()
     if output:
         manifest = json.loads((output / "manifest.json").read_text())
-        if manifest.get("suite") != SUITE:
-            raise SystemExit(f"{args.resume} isn't a short score run.")
+        if manifest.get("suite") not in SUITES:
+            raise SystemExit(f"{args.resume} isn't a version 2 run.")
     target = bench_work.route(config, args.model or (manifest or {}).get("selector"))
     if target.context < CONTEXT_TOKENS or target.output < REPLY_TOKENS:
         raise SystemExit(f"{target.name} is set up for {target.context:,} tokens of context and {target.output:,} per "
-                         f"reply. The short score needs {CONTEXT_TOKENS:,} and {REPLY_TOKENS:,}.")
+                         f"reply. Version 2 needs {CONTEXT_TOKENS:,} and {REPLY_TOKENS:,}.")
     build = Path(target.artifact).name
     # Resuming with another level adds it to the run.
     already = (manifest or {}).get("levels", [])
@@ -319,7 +337,7 @@ def run(args, config: dict) -> None:
     todo = [item for number in range(rounds) for level in levels for kind in KINDS
             if (item := (level, kind, number)) not in answered]
     planned = rounds * len(levels) * len(KINDS)
-    print(f"Short score ({VERSION}) · {target.name} · thinking {', '.join(levels)} · {len(todo)} of {planned} "
+    print(f"Hearthbench score {VERSION} · {target.name} · thinking {', '.join(levels)} · {len(todo)} of {planned} "
           "questions to ask", flush=True)
     if args.dry_run:
         for group, kinds in GROUPS.items():
@@ -391,4 +409,4 @@ def run(args, config: dict) -> None:
     (output / "score.json").write_text(json.dumps(results, indent=2) + "\n")
     print("\n" + describe(results, target.name))
     if sum(result["asked"] for result in results.values()) < planned:
-        raise SystemExit(f"\nCarry on with: llm bench score --draft --resume {output}")
+        raise SystemExit(f"\nCarry on with: llm bench score --v2 --resume {output}")

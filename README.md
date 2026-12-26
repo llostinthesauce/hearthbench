@@ -4,84 +4,56 @@ Serves and benchmarks local LLMs on Apple Silicon Macs, using MLX and llama.cpp.
 
 Everything here was measured on one M5 Pro MacBook Pro with 64 GB of memory. Other Macs are untested.
 
-There are two scores, both out of 100 and both graded by code. [How they work](docs/SCORE.md).
+## Results
 
-- **[Version 2](#version-2-what-does-thinking-buy)** is new and still a draft. It's a short, hard test that runs at every thinking level a model has.
-- **[Version 1](#version-1-the-full-test)** is the full test: 174 tasks at a model's highest thinking level.
+Five local models, scored out of 100 on two tests. Code does all the grading. The tests are different, so compare models within a picture, not between the two. [How the scores work](docs/SCORE.md).
 
-They're different tests, so don't compare a score from one with a score from the other.
+- **Muse Glimmer 1.5 30B has the top score on both.** On version 2, its medium setting ties its highest one in a third of the time.
+- **Qwen4 35B A3B is the best value.** It scores about the same as Qwen3.8 27B and finishes many times faster.
+- **Turn thinking on, but don't turn it all the way up.** It added about 20 points or more on every model that can turn it off. Going past low didn't help either Qwen.
 
-## Version 2: what does thinking buy?
+### Version 2: 36 hard questions at every thinking level
 
-[![Version 2 scores and times for every model at every thinking level. The table below has the same scores.](docs/images/v2.png)](docs/RESULTS.md)
+[![Version 2: score, points by kind of work, and time for each model at every thinking level.](docs/images/v2.png)](docs/RESULTS.md#hearthbench-score-v2)
 
-There's an interactive version too. Download [this page](docs/index.html) and open it in a browser to compare any two settings and see how every question went.
+### Version 1: 174 tasks at the highest thinking level
 
-<!-- results:v2:start -->
+[![Version 1: score, points by kind of work, speed, time and size for each model.](docs/images/scorecard.png)](docs/RESULTS.md#hearthbench-score-v1)
 
-| Model | Thinking off | Thinking low | Thinking medium | Thinking high | Thinking xhigh | Thinking on | Tested |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B, MLX 4-bit | — | 85 ± 8 | 95 ± 6 | 95 ± 7 | **97 ± 7** | — | Dec 25, 2026 |
-| Qwen3.8 27B, GGUF Q5_K_M | 65 ± 11 | **88 ± 9** | 86 ± 9 | — | 85 ± 8 | — | Dec 25, 2026 |
-| Qwen4 35B A3B, MLX oQ6e with MTP | 32 ± 8 | **88 ± 8** | — | 87 ± 9 | 80 ± 12 | — | Dec 24, 2026 |
-| Gemma 4 12B, GGUF QAT Q4_0 | 42 ± 9 | — | — | — | — | **67 ± 14** | Dec 24, 2026 |
-| Gemma 4 E4B, MLX 4-bit | 17 ± 8 | — | — | — | — | **38 ± 9** | Dec 24, 2026 |
+### Every model tested
 
-<!-- results:v2:end -->
+<!-- results:models:start -->
 
-- **Some thinking helps a lot.** Every model that can turn it off scored over 20 points higher at its best thinking level.
-- **More thinking mostly doesn't.** Both Qwens score about the same at low as at any level above it. Muse probably gains a little from low to medium, then stops: medium ties xhigh in a third of the time.
-- **A model can think itself out of room.** With thinking on, Gemma 4 12B hit the length limit on 8 of 36 questions. That's most of the points it lost.
-
-A model's best level is in bold. The ± is a rough 95% range, so where two overlap, call it a tie.
-
-## Version 1: the full test
-
-[![Scorecard for version 1. The table below has the same numbers.](docs/images/scorecard.png)](docs/RESULTS.md)
-
-<!-- results:v1:start -->
-
-| Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
+| Model | Version 2 | Version 1 | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Tokens/s | Size |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B, MLX 4-bit | **95 ± 6** | 96% | 100% | 96% | 94% | 87% | 33 | 1 h 38 min | Dec 24, 2026 |
-| Qwen4 35B A3B, MLX oQ6e with MTP | **86 ± 7** | 98% | 80% | 86% | 67% | 93% | 58 | 46 min | Dec 24, 2026 |
-| Qwen3.8 27B, GGUF Q5_K_M | **85 ± 6** | 80% | 100% | 75% | 67% | 100% | 11 | 6 h 46 min | Dec 24, 2026 |
-| Gemma 4 12B, GGUF QAT Q4_0 | **80 ± 7** | 85% | 80% | 78% | 67% | 88% | 28 | 4 h 25 min | Dec 24, 2026 |
-| Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
+| Muse Glimmer 1.5 30B | **97** | **95** | 96% | 100% | 96% | 94% | 87% | 33 | 20 GB |
+| Qwen3.8 27B | **88** | **85** | 80% | 100% | 75% | 67% | 100% | 11 | 21 GB |
+| Qwen4 35B A3B | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 GB |
+| Gemma 4 12B | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 GB |
+| Gemma 4 E4B | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 GB |
+| NemoChonk Nano 95B A7B Preview |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 GB |
+| Qwen3.6 35B A3B |  |  |  |  |  |  | 96% † | 68 | 22 GB |
+| Granite 4.0 H Tiny |  |  |  |  |  |  |  | 102 | 4 GB |
+| Qwen3.5 35B A3B |  |  |  |  |  |  |  | 99 | 20 GB |
+| Qwen3 Coder 30B A3B |  |  |  |  |  |  |  | 82 * | 18 GB |
+| Gemma 4 26B A4B |  |  |  |  |  |  |  | 75 | 14 GB |
+| Qwen3 Coder Next |  |  |  |  |  |  |  | 54 * | 30 GB |
+| Qwen3.5 9B |  |  |  |  |  |  |  | 44 * | 6 GB |
+| Granite 4.1 8B |  |  |  |  |  |  |  | 34 * | 7 GB |
+| Devstral Small 2 24B |  |  |  |  |  |  |  | 17 * | 14 GB |
+| Muse Glimmer 30B |  |  |  |  |  |  |  | 16 | 17 GB |
+| Qwen3.5 27B |  |  |  |  |  |  |  | 15 | 16 GB |
+| Qwen3.6 27B |  |  |  |  |  |  |  | 15 * | 16 GB |
+| Gemma 4 31B base |  |  |  |  |  |  |  | 14 | 18 GB |
+| Gemma 4 31B |  |  |  |  |  |  |  | 9 | 18 GB |
 
-<!-- results:v1:end -->
+<!-- results:models:end -->
 
-- **Muse has the top score, but not a proven win.** It's clearly ahead of both Gemmas. Its range still overlaps both Qwens.
-- **Qwen4 is the quickest by far.** It finished in 46 minutes. Qwen3.8 scored about the same and took almost seven hours.
-- **Gemma 4 12B is good at single tool calls and weak at longer jobs.** It got all 23 tool calls right and 3 of 8 agent tasks.
+Version 2 shows a model's best thinking level. The five columns after version 1 are the parts of that test. The two scores come from different tests, so compare them down a column, not across.
 
-## Before the score
+Blank means that test hasn't been run on that model. † is an earlier run of the same kind of test, so it's a rough guide. \* is the speed of the engine on its own, without a server.
 
-The published runs from April to December 2026, one row per model. They used different tasks and settings, so I put them all in the same units, percent right and tokens a second, but didn't turn them into scores. Use this to see what's been tried, not to rank models.
-
-<!-- results:history:start -->
-
-| Model | Build | Builds tried | Small tests | Everyday work | Hard problems | Challenge questions | Output tok/s | Weights | Last run |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B | MLX 4-bit | 1 | — | 100% | 93% | 94% | 18 | 20 GB | Dec 19, 2026 |
-| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 1 | — | 96% | 80% | 83% | 49 | 50 GB | Dec 19, 2026 |
-| Qwen3.8 27B | GGUF Q5_K_M | 8 | 99% | 95% | — | 73% | 12 | 21 GB | Dec 19, 2026 |
-| Qwen4 35B A3B | MLX oQ6e with MTP | 2 | 96% | 98% | 73% | 78% | 71 | 49 GB | Dec 19, 2026 |
-| Qwen3.6 35B A3B | GGUF UD-Q4_K_M | 4 | 96% | — | — | — | 68 | 22 GB | Dec 4, 2026 |
-| Gemma 4 12B | GGUF QAT Q4_0 | 1 | — | — | — | — | 32 | 7 GB | Nov 13, 2026 |
-| Gemma 4 E4B | MLX 4-bit | 1 | — | — | — | — | 51 | 7 GB | Nov 13, 2026 |
-| Muse Glimmer 30B | GGUF Q4_K_M | 2 | — | — | — | — | 16 | 17 GB | Nov 13, 2026 |
-| Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | 4 | — | — | — | — | 75 | 14 GB | Jun 13, 2026 |
-| Gemma 4 31B | MLX 4-bit | 3 | — | — | — | — | 9 | 18 GB | Jun 13, 2026 |
-| Qwen3.5 27B | MLX 4-bit | 1 | — | — | — | — | 15 | 16 GB | Jun 13, 2026 |
-| Qwen3.5 35B A3B | MLX 4-bit | 2 | — | — | — | — | 99 | 20 GB | Jun 13, 2026 |
-| Gemma 4 31B base | MLX 4-bit | 1 | — | — | — | — | 14 | 18 GB | May 8, 2026 |
-| Granite 4.0 H Tiny | MLX 4-bit | 3 | — | — | — | — | 102 | 4 GB | May 8, 2026 |
-| Qwen3.6 27B | GGUF Q4_K_M | 2 | — | — | — | — | 15 * | 16 GB | May 8, 2026 |
-
-<!-- results:history:end -->
-
-A dash means there's no full result. **Small tests** averages eight short sets, such as tool calls and finding a fact. A star marks a speed measured on the engine alone, without a server. [Every result](docs/RESULTS.md) has the other builds, the conditions and where each file came from.
+Each row is the model's most tested build. [The results page](docs/RESULTS.md#every-model-and-build) has every build, with dates, settings and sources.
 
 ## What it does
 
@@ -136,7 +108,7 @@ Any OpenAI-compatible client can now use `http://127.0.0.1:8080/v1` for llama.cp
 | `llm doctor` | Read-only check for missing fixes, bad paths and unsafe endpoints |
 | `llm models sync` | Rescan after adding or removing weights |
 | `llm models inspect qwen27 --backend llamacpp` | Show the resolved context and sampling settings, and where each came from |
-| `llm results` | Rebuild the results page and the tables above from stored runs |
+| `llm results` | Rebuild the results page and the table above from stored runs |
 | `llm update --check` | Compare installed runtimes with current releases |
 | `llm pi sync` | Preview matching settings for the Pi coding agent. `--apply` writes them, with backups |
 
@@ -151,7 +123,7 @@ llm bench challenge --fetch --dry-run             # download a small public ques
 llm bench challenge --model qwen27                # run it
 llm bench score --model gemma4e4b --quick         # check the setup for a score run
 llm bench score --model gemma4e4b                 # version 1: all 174 tasks
-llm bench score --model gemma4e4b --draft         # version 2: every thinking level
+llm bench score --model gemma4e4b --v2            # version 2: every thinking level
 ```
 
 Two of the 15 everyday tasks run the Pi coding agent, so they need it installed. Without `--model`, `work` uses the configured oMLX model and stops if there isn't one. Results go to `results/`, which Git ignores, and `llm results` adds them to the results page. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) explains the scoring and which numbers can be compared.

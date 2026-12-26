@@ -215,7 +215,12 @@ def test_the_committed_page_and_readme_only_name_listed_builds():
 
 def test_the_readme_tables_are_the_ones_on_the_results_page():
     page, tables = log.PAGE.read_text(), [block.strip() for block in committed_blocks()]
-    assert len(tables) == 3 and all(table.startswith("| Model |") and table in page for table in tables)
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in tables[0].splitlines()[2:]]
+    assert len(tables) == 1 and tables[0].startswith("| Model | Version 2 | Version 1 |")
+    # One row for every model on the results page, and no row twice.
+    section = page[page.index("## Every model and build"): page.index("## Hearthbench score v2")]
+    models = {line.split("|")[1].strip() for line in section.splitlines() if line.startswith("| ")} - {"Model"}
+    assert len(rows) == len(models) and {row[0] for row in rows} == models
 
 
 # -- counting ----------------------------------------------------------------
@@ -322,7 +327,7 @@ def test_a_finished_score_leads_the_page_and_the_readme(tmp_path, catalog):
     score_run(tmp_path, "score_20260701", OTHER)
     managed(tmp_path, "work-20260601", "llamacpp/" + LISTED, work_rows())
     store = log.Store(tmp_path, catalog)
-    page, block = log.render(store), log.readme_blocks(store)["v1"]
+    page, block = log.render(store), "\n".join(log.score_glance(store))
     row = "| Fixture 20B, MLX 4-bit | **100 ± "
     assert row in page and row in block and "1 h 27 min" in block
     assert page.index("## Hearthbench score v1") < page.index("## Recent models")
@@ -367,7 +372,7 @@ def test_the_scorecard_shows_listed_models_and_marks_the_best(tmp_path, catalog)
     page = score_card.card(runs)
     assert page.index("Fixture 20B") < page.index("Fixture 9B") and "Pinecone" not in page
     assert page.count('class="cell best"') == len(log.hearth_score.GROUPS)
-    assert ">11</span>" in page and "last tested Jul 2, 2026" in page
+    assert ">11</span>" in page and "Last tested Jul 2, 2026" in page
 
 
 # -- version 2 and the runs before the score ---------------------------------
@@ -383,18 +388,20 @@ def short_run(root, folder, model, levels=("off", "on"), rounds=3, share=lambda 
             for number in range(rounds) for level in levels for kind in short_score.KINDS]
     (path / "run-1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     (path / "manifest.json").write_text(json.dumps({**dict(
-        suite="short-draft", model="mlx/" + model, runtime="mlx_vlm 1.0", fingerprint="f", rounds=3, levels=list(levels),
+        suite=short_score.SUITE, model="mlx/" + model, runtime="mlx_vlm 1.0", fingerprint=short_score.FINGERPRINTS[-1], rounds=3, levels=list(levels),
         sessions=[dict(started="2026-07-01T09:00:00")]), **changes}))
 
 
 def test_version_2_shows_every_level_and_marks_the_best(tmp_path, catalog):
     short_run(tmp_path, "v2-20260701", OTHER, share=lambda level, kind, number: 0.25 if level == "off" else 1.0)
     short_run(tmp_path, "v2-20260702", "Pinecone-20B-4bit")
+    short_run(tmp_path, "v2-20260703", LISTED, suite="short-draft")  # the name the first runs used
     store = log.Store(tmp_path, catalog)
+    assert len(store.short) == 2
     row = next(line for line in log.short_glance(store) if "Fixture 20B" in line)
     assert "| 25 ± " in row and "| **100 ± " in row
     page = log.render(store)
-    assert "Pinecone" not in page and page.index("score v2 (draft)") < page.index("## Hearthbench score v1")
+    assert "Pinecone" not in page and page.index("## Hearthbench score v2") < page.index("## Hearthbench score v1")
     assert log.page_problems(page, catalog) == []
 
 
@@ -431,13 +438,24 @@ def test_the_committed_interactive_page_only_names_listed_builds():
     assert data["models"] and {(model["name"], model["build"]) for model in data["models"]} <= listed
 
 
-def test_the_history_has_one_row_per_model_in_the_same_units(tmp_path, catalog):
+def test_a_version_2_run_with_other_questions_is_left_out(tmp_path, catalog):
+    short_run(tmp_path, "v2-20260701", OTHER, fingerprint="something else")
+    store = log.Store(tmp_path, catalog)
+    assert store.short == [] and store.other_versions == 1
+
+
+def test_every_model_gets_one_row_with_whatever_is_known(tmp_path, catalog):
     every_shape(tmp_path / "runs", OTHER, "good")
     managed(tmp_path / "runs", "work-20260801", "llamacpp/" + LISTED, work_rows(0.5))
-    lines = log.history(log.Store(tmp_path / "runs", catalog))
-    assert len(lines) == 4 and "| Fixture 9B | GGUF Q4_K_M | 1 | — | 50% |" in lines[2]
-    # One easy suite isn't an average, and a count of right answers becomes a percentage.
-    assert "| Fixture 20B | MLX 4-bit | 1 | — | 100% | 100% |" in lines[3]
+    short_run(tmp_path / "runs", "v2-20260701", OTHER, share=lambda level, kind, number: 0.25 if level == "off" else 1.0)
+    store = log.Store(tmp_path / "runs", catalog)
+    lines = log.model_table(store)
+    # The scored model leads, at its best thinking level. Older runs are marked, and missing tests stay blank.
+    assert len(lines) == 4 and "| Fixture 20B | **100** |  | 100% † | 100% † |" in lines[2]
+    assert "| Fixture 9B |  |  | 50% † |  |" in lines[3]
+    section = "\n".join(log.build_section(store))
+    assert "2 models in 2 builds" in section and "| Fixture 9B | GGUF Q4_K_M |" in section
+    assert log.page_problems("\n".join([*lines, "", section]), catalog) == []
 
 
 def test_the_guide_lists_the_real_weights():

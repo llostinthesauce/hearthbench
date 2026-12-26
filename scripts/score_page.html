@@ -51,6 +51,12 @@ svg { display: block; }
 .who { text-align: center; padding: 5px 3px 0; line-height: 1.25; }
 .who b { display: block; font-size: 18px; font-weight: 700; }
 .who small { font-size: 14.5px; color: var(--quiet); }
+.parts { display: none; }
+.still .parts { display: block; margin-top: 30px; }
+.parts .row { display: flex; margin-bottom: 11px; }
+.parts p { font-size: 16px; font-weight: 600; color: var(--quiet); margin: 0 0 4px 9px; }
+.parts .cells { display: flex; justify-content: center; gap: 5px; padding: 0 9px; }
+.parts .cells div { flex: 0 1 62px; min-height: 34px; font-size: 18px; border-radius: 5px; }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 36px; }
 .head h2 { font-size: 23px; }
 .head span { color: var(--quiet); }
@@ -125,6 +131,7 @@ footer p + p { margin-top: 9px; }
   <div class="head"><h2 id="subject">Score out of 100</h2><span>Higher is better. The lines show the rough range.</span></div>
   <div class="switch live" id="topic" role="group" aria-label="Questions to show"></div>
   <div class="chart" id="scores"></div>
+  <div class="parts" id="parts"></div>
   <div class="head"><h2 id="costname"></h2><span>Lower is better.</span></div>
   <div class="switch live" id="spend" role="group" aria-label="What to measure"></div>
   <div class="short"><div class="chart" id="costs"></div></div>
@@ -158,7 +165,7 @@ footer p + p { margin-top: 9px; }
 <footer class="live">
   <p id="notes"></p>
   <p id="extra"></p>
-  <p>Version 2 is a draft, so its questions can still change. It's a different and harder test than version 1, so don't compare the two scores.
+  <p>Version 2 is a different and harder test than version 1, so don't compare the two scores.
      <a href="https://github.com/llostinthesauce/hearthbench/blob/main/docs/RESULTS.md">Every result</a> and
      <a href="https://github.com/llostinthesauce/hearthbench">the code</a> are on GitHub.</p>
 </footer>
@@ -197,6 +204,8 @@ function bars() {
     const v = value(r), low = Math.max(0, r.score - r.margin), high = Math.min(100, r.score + r.margin);
     return shell(r, `<i style="height: ${v}%"></i>${group || r.margin == null ? "" : `<u style="bottom: ${low}%; height: ${high - low}%"></u>`}<b${v < 9 ? ` style="color: var(--text); bottom: calc(${v}% + 5px)"` : ""}>${Math.round(v)}</b>`, group ? `${Math.round(v)}%` : scoreText(r));
   }, true)).join("");
+  if (STILL) $("parts").innerHTML = `<div class="head" style="margin-bottom: 14px"><h2>Percent of points by kind of work</h2></div>` + DATA.groups.map(g => `<p>${g.title}</p><div class="row">`
+    + DATA.models.map((m, mi) => `<div class="team" style="--n: ${m.levels.length}"><div class="cells">${of(mi).map(r => { const share = mean(g.kinds.map(k => r.kinds[k.id])); return heat(share, Math.round(100 * share)); }).join("")}</div></div>`).join("") + "</div>").join("");
   const what = state.spend, most = Math.max(...ROWS.map(r => full(r, what)));
   $("costname").textContent = what === "seconds" ? `Time to answer all ${ASKED} questions` : `Tokens written for all ${ASKED} questions`;
   $("costs").innerHTML = DATA.models.map((m, mi) => team(m, mi, r => {
@@ -316,7 +325,7 @@ const names = running.map(m => m.short).join(" and ");
 $("intro").textContent = `${COUNT} local models on one MacBook Pro (M5 Pro, 64 GB). Each answered the same ${ASKED} questions at every thinking level it has.`;
 $("range").innerHTML = "Where two ranges overlap, call it a tie." + (running.length ? `<br>Striped: ${names} is still on its last round.` : "")
   + (ROWS.some(r => r.slow) ? "<br>* Too long. The Mac ran slowly for part of this one." : "");
-$("stamp").innerHTML = `Version 2 draft, ${DATA.tested}<br>github.com/llostinthesauce/hearthbench`;
+$("stamp").innerHTML = `Last tested ${DATA.tested}<br>github.com/llostinthesauce/hearthbench`;
 $("notes").textContent = `Last tested ${DATA.tested}. All answers are graded by code. Every kind of question counts the same, and partly right answers earn part of the points. An answer that ran past ${DATA.limit.toLocaleString("en-US")} tokens, thinking included, gets none. Ranges are a rough 95%, so where two overlap, call it a tie.`
   + (running.length ? ` ${names} is still on its last round.` : "");
 $("extra").textContent = (ROWS.some(r => r.slow) ? "* " : "") + DATA.notes.join(" "); $("extra").hidden = !DATA.notes.length;

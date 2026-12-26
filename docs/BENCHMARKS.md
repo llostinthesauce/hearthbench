@@ -6,7 +6,7 @@ older focused evals to diagnose a specific capability. Results stay local.
 ## The results page
 
 ```bash
-llm results            # rebuild docs/RESULTS.md and the README tables
+llm results            # rebuild docs/RESULTS.md and the README table
 llm results --check    # say whether they're out of date
 .venv/bin/python scripts/score_card.py    # redraw the README's scorecard
 ```

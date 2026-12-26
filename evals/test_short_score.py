@@ -430,6 +430,14 @@ def test_more_rounds_narrow_the_margin_and_one_round_has_none():
     assert short.summarize(rows(2))["margin"] > 0, "a perfect short run still has some doubt"
 
 
+def test_version_2_is_frozen():
+    assert short.fingerprint() == short.FINGERPRINTS[-1], (
+        "A question or grading code changed. If no grade can change, add the new fingerprint to FINGERPRINTS. "
+        "Otherwise start version 3.")
+    assert short.arithmetic() == short.ARITHMETIC, (
+        "Scoring code changed. If no score can change, update ARITHMETIC. Otherwise start version 3.")
+
+
 def agent_row(tries, detail="5/7 outcomes · stop=finished · steps=9 · violated=did_not_retry_stale_anchor · missed=a,b"):
     from evals.agentic.local_tasks import STALE_ANCHOR
 

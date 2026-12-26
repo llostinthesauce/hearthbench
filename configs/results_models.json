@@ -37,6 +37,18 @@
     {"file": "gemma-4-E4B-it-MLX-4bit", "model": "Gemma 4 E4B", "build": "MLX 4-bit", "repos": ["lmstudio-community/gemma-4-E4B-it-MLX-4bit"], "base": "google/gemma-4-E4B-it", "gb": 6.8},
     {"file": "granite-4.0-h-tiny-Q4_K_M.gguf", "model": "Granite 4.0 H Tiny", "build": "GGUF Q4_K_M", "repos": ["ibm-granite/granite-4.0-h-tiny-GGUF"], "base": "ibm-granite/granite-4.0-h-tiny", "gb": 4.2},
     {"file": "granite-4.0-h-tiny-Q6_K.gguf", "model": "Granite 4.0 H Tiny", "build": "GGUF Q6_K", "repos": ["ibm-granite/granite-4.0-h-tiny-GGUF"], "base": "ibm-granite/granite-4.0-h-tiny", "gb": 5.7},
-    {"file": "granite-4.0-h-tiny-4bit", "model": "Granite 4.0 H Tiny", "build": "MLX 4-bit", "repos": ["mlx-community/granite-4.0-h-tiny-4bit"], "base": "ibm-granite/granite-4.0-h-tiny", "gb": 3.9}
+    {"file": "granite-4.0-h-tiny-4bit", "model": "Granite 4.0 H Tiny", "build": "MLX 4-bit", "repos": ["mlx-community/granite-4.0-h-tiny-4bit"], "base": "ibm-granite/granite-4.0-h-tiny", "gb": 3.9},
+    {"file": "Qwen3.6-35B-A3B-Q8_0.gguf", "model": "Qwen3.6 35B A3B", "build": "GGUF Q8_0", "repos": ["unsloth/Qwen3.6-35B-A3B-GGUF"], "base": "Qwen/Qwen3.6-35B-A3B", "gb": 36.9},
+    {"file": "Qwen3.6-35B-A3B-MXFP4_MOE.gguf", "model": "Qwen3.6 35B A3B", "build": "GGUF MXFP4", "repos": ["unsloth/Qwen3.6-35B-A3B-GGUF"], "base": "Qwen/Qwen3.6-35B-A3B", "gb": 21.7},
+    {"file": "Qwen3.6-27B-Q8_0.gguf", "model": "Qwen3.6 27B", "build": "GGUF Q8_0", "repos": ["lmstudio-community/Qwen3.6-27B-GGUF", "unsloth/Qwen3.6-27B-GGUF"], "base": "Qwen/Qwen3.6-27B", "gb": 28.6},
+    {"file": "Qwen3.6-27B-UD-Q4_K_XL.gguf", "model": "Qwen3.6 27B", "build": "GGUF UD-Q4_K_XL", "repos": ["unsloth/Qwen3.6-27B-GGUF"], "base": "Qwen/Qwen3.6-27B", "gb": 17.6},
+    {"file": "Qwen3.5-9B-Q4_K_M.gguf", "model": "Qwen3.5 9B", "build": "GGUF Q4_K_M", "repos": ["lmstudio-community/Qwen3.5-9B-GGUF", "unsloth/Qwen3.5-9B-GGUF"], "base": "Qwen/Qwen3.5-9B", "gb": 5.6},
+    {"file": "Qwen3-Coder-Next-UD-Q4_K_XL.gguf", "model": "Qwen3 Coder Next", "build": "GGUF UD-Q4_K_XL", "repos": ["unsloth/Qwen3-Coder-Next-GGUF"], "base": "Qwen/Qwen3-Coder-Next", "gb": 49.6},
+    {"file": "Qwen3-Coder-Next-Q4_K_M.gguf", "model": "Qwen3 Coder Next", "build": "GGUF Q4_K_M", "repos": ["unsloth/Qwen3-Coder-Next-GGUF"], "base": "Qwen/Qwen3-Coder-Next", "gb": 48.5},
+    {"file": "Qwen3-Coder-Next-UD-IQ4_XS.gguf", "model": "Qwen3 Coder Next", "build": "GGUF UD-IQ4_XS", "repos": ["unsloth/Qwen3-Coder-Next-GGUF"], "base": "Qwen/Qwen3-Coder-Next", "gb": 38.4},
+    {"file": "Qwen3-Coder-Next-UD-IQ3_S.gguf", "model": "Qwen3 Coder Next", "build": "GGUF UD-IQ3_S", "repos": ["unsloth/Qwen3-Coder-Next-GGUF"], "base": "Qwen/Qwen3-Coder-Next", "gb": 29.7},
+    {"file": "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf", "model": "Qwen3 Coder 30B A3B", "build": "GGUF UD-Q4_K_XL", "repos": ["unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF"], "base": "Qwen/Qwen3-Coder-30B-A3B-Instruct", "gb": 17.7},
+    {"file": "Devstral-Small-2-24B-Instruct-2512-UD-Q4_K_XL.gguf", "model": "Devstral Small 2 24B", "build": "GGUF UD-Q4_K_XL", "repos": ["unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF"], "base": "mistralai/Devstral-Small-2-24B-Instruct-2512", "gb": 14.5},
+    {"file": "granite-4.1-8b.i1-Q6_K.gguf", "model": "Granite 4.1 8B", "build": "GGUF Q6_K (imatrix)", "repos": ["mradermacher/granite-4.1-8b-i1-GGUF"], "base": "ibm-granite/granite-4.1-8b", "gb": 7.2}
   ]
 }
