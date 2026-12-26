@@ -1,5 +1,5 @@
 {
-  "_comment": "Builds that scripts/results_log.py may put in docs/RESULTS.md and the README. Matching is exact, on the file or folder name, and anything not listed is skipped. List a build only after checking that its repository is a plain conversion of the original release. gb is the size of the weights.",
+  "_comment": "Builds that scripts/results_log.py may put in docs/RESULTS.md and the README. Matching is exact, on the file or folder name, and anything not listed is skipped. List a build only after checking where it came from. A fine-tune or other changed model needs modified, a few words on what it is, which the results page shows. gb is the size of the weights.",
   "_schema_version": 1,
   "builds": [
     {"file": "Qwen4-35B-A3B-oQ6e-mtp", "model": "Qwen4 35B A3B", "build": "MLX oQ6e with MTP", "repos": ["mlx-community/Qwen4-35B-A3B-oQ6e-mtp"], "base": "Qwen/Qwen4-35B-A3B", "gb": 48.7, "aliases": ["qwen4-35b-oq6e"]},
@@ -49,6 +49,11 @@
     {"file": "Qwen3-Coder-Next-UD-IQ3_S.gguf", "model": "Qwen3 Coder Next", "build": "GGUF UD-IQ3_S", "repos": ["unsloth/Qwen3-Coder-Next-GGUF"], "base": "Qwen/Qwen3-Coder-Next", "gb": 29.7},
     {"file": "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf", "model": "Qwen3 Coder 30B A3B", "build": "GGUF UD-Q4_K_XL", "repos": ["unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF"], "base": "Qwen/Qwen3-Coder-30B-A3B-Instruct", "gb": 17.7},
     {"file": "Devstral-Small-2-24B-Instruct-2512-UD-Q4_K_XL.gguf", "model": "Devstral Small 2 24B", "build": "GGUF UD-Q4_K_XL", "repos": ["unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF"], "base": "mistralai/Devstral-Small-2-24B-Instruct-2512", "gb": 14.5},
-    {"file": "granite-4.1-8b.i1-Q6_K.gguf", "model": "Granite 4.1 8B", "build": "GGUF Q6_K (imatrix)", "repos": ["mradermacher/granite-4.1-8b-i1-GGUF"], "base": "ibm-granite/granite-4.1-8b", "gb": 7.2}
+    {"file": "granite-4.1-8b.i1-Q6_K.gguf", "model": "Granite 4.1 8B", "build": "GGUF Q6_K (imatrix)", "repos": ["mradermacher/granite-4.1-8b-i1-GGUF"], "base": "ibm-granite/granite-4.1-8b", "gb": 7.2},
+    {"file": "gemma-4-26B-A4B-it-qat-6bit", "model": "Gemma 4 26B A4B", "build": "MLX QAT 6-bit", "repos": ["mlx-community/gemma-4-26B-A4B-it-qat-6bit"], "base": "google/gemma-4-26B-A4B-it", "gb": 21.8},
+    {"file": "gemma-4-12B-it-8bit", "model": "Gemma 4 12B", "build": "MLX 8-bit", "repos": ["mlx-community/gemma-4-12B-it-8bit"], "base": "google/gemma-4-12B-it", "gb": 12.7},
+    {"file": "Ternary-Bonsai-27B-mlx-2bit", "model": "Ternary Bonsai 27B", "build": "MLX 2-bit", "repos": ["prism-ml/Ternary-Bonsai-27B-mlx-2bit"], "base": "Qwen/Qwen3.6-27B", "gb": 8.5, "modified": "Qwen3.6 27B, rebuilt at 2 bits by Prism ML"},
+    {"file": "Hemmingway-1-MLX-6bit", "model": "Hemmingway-1 27B", "build": "MLX 6-bit", "repos": ["hermitdave/Hemmingway-1-MLX-6bit"], "base": "HemmingwayAI/Hemmingway-1", "gb": 21.9, "modified": "Qwen3.8 27B, fine-tuned for everyday writing"},
+    {"file": "Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled.i1-Q4_K_M.gguf", "model": "Qwen3.5 27B Claude Distill", "build": "GGUF Q4_K_M (imatrix)", "repos": ["mradermacher/Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled-i1-GGUF"], "base": "Jackrong/Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled", "gb": 16.5, "modified": "Qwen3.5 27B, fine-tuned on Claude Opus 4.6 reasoning"}
   ]
 }

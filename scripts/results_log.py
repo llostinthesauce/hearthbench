@@ -111,6 +111,7 @@ class Build:
     gb: float | None
     aliases: list[str] = field(default_factory=list)
     always_thinks: bool = False
+    modified: str = ""  # what a fine-tune or other changed model is
     listed: bool = True
     dates: set[str] = field(default_factory=set)
 
@@ -175,12 +176,12 @@ class Catalog:
 
 
 def claimed_locally(catalog: Catalog, path: Path = LOCAL_CATALOG) -> list[str]:
-    """Listed builds that this machine's own catalog also claims. Those stay unpublished."""
+    """Listed builds that this machine's own catalog also claims. They stay unpublished unless the list says they're modified."""
     if not path.exists():
         return []
     families = json.loads(path.read_text()).get("model_families", [])
     patterns = [p for f in families for kind in ("gguf_patterns", "mlx_patterns") for p in f.get(kind, [])]
-    names = {f"{repo}/{b.file}" for b in catalog.builds if b.listed for repo in b.repos}
+    names = {f"{repo}/{b.file}" for b in catalog.builds if b.listed and not b.modified for repo in b.repos}
     return sorted(name for name in names if any(re.search(p, name, re.IGNORECASE) for p in patterns))
 
 
@@ -787,11 +788,13 @@ def build_section(store: Store) -> list[str]:
     for entry in entries:
         entry["build"].dates |= entry["days"]
         rows.append([entry["build"].model, entry["build"].build, *_lineup_cells(entry), day_text(max(entry["days"]))])
+    changed = {e["build"].model: e["build"].modified for e in entries if e["build"].modified}
     return ["## Every model and build", "",
             f"{len(lead)} models in {len(rows)} builds. The two scores are out of 100 and come from different tests, so compare "
             "them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of version 1.", "",
             *table(["Model", "Build", *LINEUP, "Last tested"], rows), "",
-            *(f"- {line}" for line in LINEUP_NOTES)]
+            *(f"- {line}" for line in LINEUP_NOTES),
+            *(f"- {model} is a modified model: {what}." for model, what in changed.items())]
 
 
 # -- everyday work -----------------------------------------------------------
@@ -1202,8 +1205,7 @@ def repeat_note(store: Store) -> str:
 def render(store: Store) -> str:
     lines = [
         "# Results", "",
-        "Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory. It covers stock "
-        "public releases and plain conversions of them.", "",
+        "Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory.", "",
         "`llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.", "",
         *build_section(store), "", *short_section(store), "", *score_section(store), "",
         "## Recent models", "",

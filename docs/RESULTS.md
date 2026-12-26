@@ -1,12 +1,12 @@
 # Results
 
-Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory. It covers stock public releases and plain conversions of them.
+Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory.
 
 `llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.
 
 ## Every model and build
 
-20 models in 48 builds. The two scores are out of 100 and come from different tests, so compare them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of version 1.
+23 models in 53 builds. The two scores are out of 100 and come from different tests, so compare them down a column, not across. V2 shows a model's best thinking level. Everyday to Basics are the parts of version 1.
 
 | Model | Build | V2 | V1 | Everyday | Hard | Tools | Challenge | Basics | Tok/s | GB | Last tested |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -22,6 +22,7 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 | Qwen4 35B A3B | MLX oQ6e with MTP | **88** | **86** | 98% | 80% | 86% | 67% | 93% | 58 | 49 | Dec 24, 2026 |
 | Qwen4 35B A3B | GGUF Q4_K_M |  |  | 100% † |  |  |  | 95% † | 52 | 36 | Dec 11, 2026 |
 | Gemma 4 12B | GGUF QAT Q4_0 | **67** | **80** | 85% | 80% | 78% | 67% | 88% | 28 | 7 | Dec 24, 2026 |
+| Gemma 4 12B | MLX 8-bit |  |  |  |  |  |  |  | 21 | 13 | Jun 5, 2026 |
 | Gemma 4 E4B | MLX 4-bit | **38** | **62** | 72% | 33% | 73% | 50% | 91% | 41 | 7 | Dec 24, 2026 |
 | NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP |  |  | 96% † | 80% † |  | 83% † |  | 49 | 50 | Dec 19, 2026 |
 | Qwen3.6 35B A3B | GGUF UD-Q4_K_M |  |  |  |  |  |  | 96% † | 68 | 22 | Dec 4, 2026 |
@@ -38,6 +39,7 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 | Qwen3 Coder 30B A3B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 82 * | 18 | May 1, 2026 |
 | Gemma 4 26B A4B | MLX 4-bit |  |  |  |  |  |  |  | 76 | 15 | Jun 5, 2026 |
 | Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL |  |  |  |  |  |  |  | 75 | 14 | Jun 13, 2026 |
+| Gemma 4 26B A4B | MLX QAT 6-bit |  |  |  |  |  |  |  | 59 | 22 | Nov 13, 2026 |
 | Gemma 4 26B A4B | GGUF UD-Q4_K_M |  |  |  |  |  |  |  | 59 * | 17 | May 8, 2026 |
 | Gemma 4 26B A4B | GGUF UD-Q6_K |  |  |  |  |  |  |  | 54 * | 23 | May 6, 2026 |
 | Qwen3 Coder Next | GGUF Q4_K_M |  |  |  |  |  |  |  | 56 * | 48 | Apr 23, 2026 |
@@ -46,10 +48,12 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 | Qwen3 Coder Next | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 47 * | 50 | Apr 23, 2026 |
 | Qwen3.5 9B | GGUF Q4_K_M |  |  |  |  |  |  |  | 44 * | 6 | May 4, 2026 |
 | Granite 4.1 8B | GGUF Q6_K (imatrix) |  |  |  |  |  |  |  | 34 * | 7 | Apr 27, 2026 |
+| Ternary Bonsai 27B | MLX 2-bit |  |  |  |  |  |  |  | 28 | 8 | Sep 14, 2026 |
 | Devstral Small 2 24B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 17 * | 14 | Apr 27, 2026 |
 | Muse Glimmer 30B | MLX 4-bit |  |  |  |  |  |  |  | 17 | 19 | Aug 13, 2026 |
 | Muse Glimmer 30B | GGUF Q4_K_M |  |  |  |  |  |  |  | 16 | 17 | Nov 13, 2026 |
 | Qwen3.5 27B | MLX 4-bit |  |  |  |  |  |  |  | 15 | 16 | Jun 13, 2026 |
+| Qwen3.5 27B Claude Distill | GGUF Q4_K_M (imatrix) |  |  |  |  |  |  |  | 15 * | 16 | Apr 23, 2026 |
 | Qwen3.6 27B | GGUF Q4_K_M |  |  |  |  |  |  |  | 15 * | 16 | May 8, 2026 |
 | Qwen3.6 27B | GGUF UD-Q4_K_XL |  |  |  |  |  |  |  | 13 * | 18 | Apr 27, 2026 |
 | Qwen3.6 27B | GGUF Q6_K |  |  |  |  |  |  |  | 12 * | 22 | May 7, 2026 |
@@ -58,10 +62,14 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 | Gemma 4 31B | GGUF Q4_K_M |  |  |  |  |  |  |  | 13 * | 18 | May 9, 2026 |
 | Gemma 4 31B | GGUF Q6_K |  |  |  |  |  |  |  | 10 * | 25 | May 6, 2026 |
 | Gemma 4 31B | MLX 4-bit |  |  |  |  |  |  |  | 9 | 18 | Jun 13, 2026 |
+| Hemmingway-1 27B | MLX 6-bit |  |  |  |  |  |  |  | 12 * | 22 | Nov 13, 2026 |
 
 - Blank means that test hasn't been run on that build.
 - † An earlier run of the same kind of test, before the scores existed. Treat it as a rough guide.
 - \* Speed of the engine on its own, without a server.
+- Ternary Bonsai 27B is a modified model: Qwen3.6 27B, rebuilt at 2 bits by Prism ML.
+- Qwen3.5 27B Claude Distill is a modified model: Qwen3.5 27B, fine-tuned on Claude Opus 4.6 reasoning.
+- Hemmingway-1 27B is a modified model: Qwen3.8 27B, fine-tuned for everyday writing.
 
 ## Hearthbench score v2
 
@@ -307,6 +315,7 @@ One or two suites run on their own, mostly to test a setup. "Same answer twice" 
 | Muse Glimmer 30B | GGUF Q4_K_M | llama.cpp | always on | Sep 14, 2026 | same answer twice 6/12 |
 | Qwen3.8 27B | MLX 4-bit | mlx_lm | on | Sep 14, 2026 | same answer twice 12/12 |
 | Qwen3.8 27B | MLX 8-bit | mlx_lm | on | Sep 14, 2026 | same answer twice 12/12 |
+| Ternary Bonsai 27B | MLX 2-bit | mlx_lm | on | Sep 14, 2026 | same answer twice 6/6 (6 more gave no answer) |
 | Qwen3.8 27B | GGUF Q4_K_M | llama.cpp | not recorded | Sep 13, 2026 | same answer twice 6/6 (6 more gave no answer) |
 | Muse Glimmer 30B | GGUF Q4_K_M | llama.cpp | always on | Sep 13, 2026 | same answer twice 2/6 (6 more gave no answer) |
 | Muse Glimmer 30B | MLX 4-bit | mlx_vlm | always on | Aug 13, 2026 | instructions 12/12, same answer twice 12/12 |
@@ -360,8 +369,10 @@ Output speed and time to first token for prompts the server hadn't seen before. 
 | Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp | XHigh | Dec 11, 2026 | 52.0 | — | — | 1.1 s | — | — |
 | Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp | off | Dec 5, 2026 | 42.1 | 40.1 | 41.0 | 1.3 s | 11.4 s | 43.7 s |
 | Qwen4 35B A3B | MLX oQ6e with MTP | oMLX | off | Dec 5, 2026 | 50.5 | 44.1 | 41.4 | 1.0 s | 5.2 s | 19.5 s |
+| Ternary Bonsai 27B | MLX 2-bit | oMLX | off | Sep 5, 2026 | 30.6 | 29.9 | 24.3 | 2.4 s | 17.3 s | 81.3 s |
 | Qwen3.8 27B | MLX 4-bit | oMLX | off | Sep 5, 2026 | 16.7 | 16.0 | 14.0 | 2.5 s | 57.6 s | 244.1 s |
 | Qwen3.8 27B | MLX 8-bit | oMLX | off | Sep 5, 2026 | 8.4 | 8.1 | — | 3.9 s | 22.5 s | — |
+| Gemma 4 26B A4B | MLX QAT 6-bit | oMLX | off | Sep 5, 2026 | 57.6 | 50.5 | 39.4 | 1.1 s | 5.2 s | 22.1 s |
 
 On September 5 the MLX 4-bit build of Qwen3.8 waited about three times as long at 8K and 32K as the same files did under mlx_lm two weeks later. I don't know why.
 
@@ -373,11 +384,13 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 |---|---|---|---|---:|---:|---:|---:|
 | Devstral Small 2 24B | GGUF UD-Q4_K_XL | llama.cpp | Apr 27, 2026 | 17.2 (13.9–18.7) | — | — | 4 |
 | Gemma 4 12B | GGUF QAT Q4_0 | llama.cpp | Nov 13, 2026 | 32.9 | 31.6 | 0.38 s | 2 |
+| Gemma 4 12B | MLX 8-bit | mlx_vlm | Jun 5, 2026 | — | 20.8 | 0.44 s | 1 |
 | Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | llama.cpp | Jun 13, 2026 | 84.5 | 74.5 | 0.05 s | 2 |
 | Gemma 4 26B A4B | GGUF UD-Q4_K_M | llama.cpp | May 8, 2026 | 58.7 (49.3–60.6) | — | — | 15 |
 | Gemma 4 26B A4B | GGUF UD-Q6_K | llama.cpp | May 6, 2026 | 54.6 (53.0–55.8) | — | — | 5 |
 | Gemma 4 26B A4B | MLX 4-bit | mlx_lm | May 8, 2026 | 78.2 | 62.7 (60.1–63.1) | 0.50 s | 5 |
 | Gemma 4 26B A4B | MLX 4-bit | mlx_vlm | Jun 5, 2026 | — | 76.3 | 0.39 s | 1 |
+| Gemma 4 26B A4B | MLX QAT 6-bit | mlx_lm | Nov 13, 2026 | 61.0 | 53.1 | 1.70 s | 4 |
 | Gemma 4 31B | GGUF Q4_K_M | llama.cpp | May 9, 2026 | 13.8 (13.0–14.0) | — | — | 5 |
 | Gemma 4 31B | GGUF Q6_K | llama.cpp | May 6, 2026 | 10.5 | — | — | 1 |
 | Gemma 4 31B | MLX 4-bit | mlx_lm | Jun 13, 2026 | 9.3 | 8.6 | 1.44 s | 2 |
@@ -388,6 +401,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Granite 4.0 H Tiny | GGUF Q6_K | llama.cpp | May 6, 2026 | 98.5 | — | — | 1 |
 | Granite 4.0 H Tiny | MLX 4-bit | mlx_lm | May 8, 2026 | 163.8 | 101.8 | 0.17 s | 4 |
 | Granite 4.1 8B | GGUF Q6_K (imatrix) | llama.cpp | Apr 27, 2026 | 34.3 (30.3–36.2) | — | — | 4 |
+| Hemmingway-1 27B | MLX 6-bit | mlx_lm | Nov 13, 2026 | 12.1 | — | — | 1 |
 | Muse Glimmer 30B | GGUF Q4_K_M | llama.cpp | Nov 13, 2026 | 15.7 | 16.4 | 0.91 s | 3 |
 | Muse Glimmer 30B | MLX 4-bit | mlx_vlm | Aug 13, 2026 | — | 17.0 | 0.99 s | 1 |
 | Qwen3 Coder 30B A3B | GGUF UD-Q4_K_XL | llama.cpp | May 1, 2026 | 80.2 (70.5–82.3) | — | — | 6 |
@@ -397,6 +411,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3 Coder Next | GGUF UD-Q4_K_XL | llama.cpp | Apr 23, 2026 | 46.9 | — | — | 1 |
 | Qwen3.5 27B | MLX 4-bit | mlx_lm | Jun 13, 2026 | 17.9 (16.9–18.2) | 15.6 (15.5–16.4) | 0.80 s | 6 |
 | Qwen3.5 27B | MLX 4-bit | mlx_vlm | Jun 5, 2026 | — | 17.9 | 0.63 s | 1 |
+| Qwen3.5 27B Claude Distill | GGUF Q4_K_M (imatrix) | llama.cpp | Apr 23, 2026 | 15.1 | — | — | 1 |
 | Qwen3.5 35B A3B | MLX 4-bit | mlx_lm | May 8, 2026 | 102.0 | 65.6 (62.1–67.8) | 0.53 s | 8 |
 | Qwen3.5 35B A3B | MLX 4-bit | mlx_vlm | Jun 5, 2026 | — | 99.3 | 0.54 s | 1 |
 | Qwen3.5 35B A3B | MLX 6-bit | mlx_lm | Jun 13, 2026 | 62.3 | 37.1 | 0.77 s | 2 |
@@ -417,6 +432,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3.8 27B | MLX 8-bit | mlx_lm | Sep 14, 2026 | — | 9.3 | 5.35 s | 2 |
 | Qwen3.8 27B | MLX oQ4 | mlx_vlm | Nov 13, 2026 | — | 16.9 | 0.69 s | 1 |
 | Qwen4 35B A3B | GGUF Q4_K_M | llama.cpp | Dec 4, 2026 | — | 61.7 | 0.21 s | 2 |
+| Ternary Bonsai 27B | MLX 2-bit | mlx_lm | Sep 14, 2026 | — | 28.6 | 2.40 s | 2 |
 
 ## Builds tested
 
@@ -424,10 +440,12 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 |---|---|---|---|---|---|
 | Devstral Small 2 24B | GGUF UD-Q4_K_XL | 14.5 GB | [unsloth](https://huggingface.co/unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF) | Apr 27, 2026 | Apr 27, 2026 |
 | Gemma 4 12B | GGUF QAT Q4_0 | 7.0 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-12B-it-QAT-GGUF) | Nov 13, 2026 | Dec 24, 2026 |
+| Gemma 4 12B | MLX 8-bit | 12.7 GB | [mlx-community](https://huggingface.co/mlx-community/gemma-4-12B-it-8bit) | Jun 5, 2026 | Jun 5, 2026 |
 | Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | 14.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF) | Jun 13, 2026 | Jul 28, 2026 |
 | Gemma 4 26B A4B | GGUF UD-Q4_K_M | 16.9 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apr 27, 2026 | May 8, 2026 |
 | Gemma 4 26B A4B | GGUF UD-Q6_K | 23.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apr 27, 2026 | May 6, 2026 |
 | Gemma 4 26B A4B | MLX 4-bit | 15.3 GB | [mlx-community](https://huggingface.co/mlx-community/gemma-4-26b-a4b-it-4bit) | May 6, 2026 | Jun 5, 2026 |
+| Gemma 4 26B A4B | MLX QAT 6-bit | 21.8 GB | [mlx-community](https://huggingface.co/mlx-community/gemma-4-26B-A4B-it-qat-6bit) | Jun 13, 2026 | Nov 13, 2026 |
 | Gemma 4 31B | GGUF Q4_K_M | 18.3 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-31b-it-GGUF) | Apr 23, 2026 | May 9, 2026 |
 | Gemma 4 31B | GGUF Q6_K | 25.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-31b-it-GGUF) | May 6, 2026 | May 6, 2026 |
 | Gemma 4 31B | MLX 4-bit | 18.4 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-31B-it-MLX-4bit) | Jun 5, 2026 | Jun 13, 2026 |
@@ -437,6 +455,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Granite 4.0 H Tiny | GGUF Q6_K | 5.7 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | May 6, 2026 | May 6, 2026 |
 | Granite 4.0 H Tiny | MLX 4-bit | 3.9 GB | [mlx-community](https://huggingface.co/mlx-community/granite-4.0-h-tiny-4bit) | May 6, 2026 | May 8, 2026 |
 | Granite 4.1 8B | GGUF Q6_K (imatrix) | 7.2 GB | [mradermacher](https://huggingface.co/mradermacher/granite-4.1-8b-i1-GGUF) | Apr 27, 2026 | Apr 27, 2026 |
+| Hemmingway-1 27B | MLX 6-bit | 21.9 GB | [hermitdave](https://huggingface.co/hermitdave/Hemmingway-1-MLX-6bit) | Nov 13, 2026 | Nov 13, 2026 |
 | Muse Glimmer 1.5 30B | MLX 4-bit | 19.5 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit) | Dec 19, 2026 | Dec 25, 2026 |
 | Muse Glimmer 30B | GGUF Q4_K_M | 16.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Muse-Glimmer-30B-GGUF) | Sep 13, 2026 | Nov 13, 2026 |
 | Muse Glimmer 30B | MLX 4-bit | 19.4 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-30B-4bit) | Aug 13, 2026 | Aug 13, 2026 |
@@ -447,6 +466,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3 Coder Next | GGUF UD-IQ4_XS | 38.4 GB | [unsloth](https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF) | Apr 23, 2026 | Apr 27, 2026 |
 | Qwen3 Coder Next | GGUF UD-Q4_K_XL | 49.6 GB | [unsloth](https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF) | Apr 23, 2026 | Apr 23, 2026 |
 | Qwen3.5 27B | MLX 4-bit | 16.1 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.5-27B-4bit) | May 6, 2026 | Jun 13, 2026 |
+| Qwen3.5 27B Claude Distill | GGUF Q4_K_M (imatrix) | 16.5 GB | [mradermacher](https://huggingface.co/mradermacher/Qwen3.5-27B-Claude-4.6-Opus-Reasoning-Distilled-i1-GGUF) | Apr 23, 2026 | Apr 23, 2026 |
 | Qwen3.5 35B A3B | MLX 4-bit | 20.4 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.5-35B-A3B-4bit) | May 6, 2026 | Jun 5, 2026 |
 | Qwen3.5 35B A3B | MLX 6-bit | 29.1 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.5-35B-A3B-6bit) | Jun 13, 2026 | Jun 13, 2026 |
 | Qwen3.5 9B | GGUF Q4_K_M | 5.6 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.5-9B-GGUF), [unsloth](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) | Apr 30, 2026 | May 4, 2026 |
@@ -470,6 +490,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3.8 27B | MLX oQ4 | 16.7 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.8-27B-oQ4) | Sep 19, 2026 | Nov 13, 2026 |
 | Qwen4 35B A3B | GGUF Q4_K_M | 36.0 GB | [ggml-org](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) | Dec 4, 2026 | Dec 11, 2026 |
 | Qwen4 35B A3B | MLX oQ6e with MTP | 48.7 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ6e-mtp) | Dec 5, 2026 | Dec 24, 2026 |
+| Ternary Bonsai 27B | MLX 2-bit | 8.5 GB | [prism-ml](https://huggingface.co/prism-ml/Ternary-Bonsai-27B-mlx-2bit) | Sep 5, 2026 | Sep 14, 2026 |
 
 ## What isn't here
 

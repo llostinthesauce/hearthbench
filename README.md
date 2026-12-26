@@ -40,11 +40,14 @@ Five local models, scored out of 100 on two tests. Code does all the grading. Th
 | Qwen3 Coder Next |  |  |  |  |  |  |  | 54 * | 30 |
 | Qwen3.5 9B |  |  |  |  |  |  |  | 44 * | 6 |
 | Granite 4.1 8B |  |  |  |  |  |  |  | 34 * | 7 |
+| Ternary Bonsai 27B |  |  |  |  |  |  |  | 28 | 8 |
 | Devstral Small 2 24B |  |  |  |  |  |  |  | 17 * | 14 |
 | Muse Glimmer 30B |  |  |  |  |  |  |  | 16 | 17 |
 | Qwen3.5 27B |  |  |  |  |  |  |  | 15 | 16 |
+| Qwen3.5 27B Claude Distill |  |  |  |  |  |  |  | 15 * | 16 |
 | Qwen3.6 27B |  |  |  |  |  |  |  | 15 * | 16 |
 | Gemma 4 31B base |  |  |  |  |  |  |  | 14 | 18 |
+| Hemmingway-1 27B |  |  |  |  |  |  |  | 12 * | 22 |
 | Gemma 4 31B |  |  |  |  |  |  |  | 9 | 18 |
 
 <!-- results:models:end -->
@@ -52,6 +55,8 @@ Five local models, scored out of 100 on two tests. Code does all the grading. Th
 V2 and V1 are the two scores, and V2 shows a model's best thinking level. They come from different tests, so compare them down a column, not across. Everyday to Basics are the parts of version 1. Tok/s is output speed, and GB is the size on disk.
 
 Blank means that test hasn't been run on that model. † is an earlier run of the same kind of test, so it's a rough guide. \* is the speed of the engine on its own, without a server.
+
+Hemmingway-1, Qwen3.5 27B Claude Distill and Ternary Bonsai are modified versions of Qwen models. The rest are original releases.
 
 Each row is the model's most tested build. [The results page](docs/RESULTS.md#every-model-and-build) has every build, with dates, settings and sources.
 

@@ -181,6 +181,8 @@ def test_a_build_claimed_by_the_local_catalog_is_reported(tmp_path, catalog):
     local.write_text(json.dumps({"model_families": [{"gguf_patterns": ["Fixture-9B.*\\.gguf$"], "mlx_patterns": []}]}))
     assert log.claimed_locally(catalog, local) == [f"maker/Fixture-9B-GGUF/{LISTED}"]
     assert log.claimed_locally(catalog, tmp_path / "missing.json") == []
+    catalog.builds[0].modified = "Fixture 9B, fine-tuned"  # listed on purpose
+    assert log.claimed_locally(catalog, local) == []
 
 
 def test_the_local_catalog_is_matched_whatever_the_case(tmp_path, catalog):
@@ -221,6 +223,11 @@ def test_the_readme_tables_are_the_ones_on_the_results_page():
     section = page[page.index("## Every model and build"): page.index("## Hearthbench score v2")]
     models = {line.split("|")[1].strip() for line in section.splitlines() if line.startswith("| ")} - {"Model"}
     assert len(rows) == len(models) and {row[0] for row in rows} == models
+    # A fine-tune is never shown as an original release.
+    readme = log.README.read_text()
+    changed = {build.model for build in log.Catalog().builds if build.modified} & models
+    assert all(f"- {model} is a modified model: " in page for model in changed)
+    assert all(model.removesuffix(" 27B") in readme[readme.index("<!-- results:models:end"):] for model in changed)
 
 
 # -- counting ----------------------------------------------------------------
