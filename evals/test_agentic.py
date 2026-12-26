@@ -578,3 +578,5 @@ def test_local_recovery_requires_exact_first_failure_and_no_retry(tmp_path, viol
     verdict = summarize_checks(task.assess(ws, traj))
     assert not verdict['passed'], (violation, verdict)
     assert ws.run_tests()['failed'] == 0
+    # A single try that came late misses its points, but it isn't a retry.
+    assert ('did_not_retry_stale_anchor' in verdict['constraints_violated']) == (violation == 'stale_retry')

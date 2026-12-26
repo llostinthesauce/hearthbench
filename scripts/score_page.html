@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hearthbench version 2</title>
+<meta name="description" content="Local models asked the same questions at every thinking level, scored out of 100.">
+<style>
+:root { --bg: #27343b; --lift: #31414a; --line: #41525b; --dim: #71848d; --text: #f4f6f6; --quiet: #b9c5ca; --pop: #f28a30; --shadow: rgb(0 0 0 / .4);
+        --off: #71848d; --low: #8f4526; --medium: #c0622a; --high: #f28a30; --xhigh: #ffc58a; --on: #f28a30; --deep: #e27a1f; --flame: #4a9ad8; color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); }
+body { max-width: 1160px; margin: 0 auto; padding: 48px 40px 60px; background: var(--bg); color: var(--text);
+       font: 500 17px/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+h1 { font-size: 44px; font-weight: 700; line-height: 1.08; letter-spacing: -0.014em; }
+h2 { font-size: 27px; font-weight: 700; line-height: 1.2; letter-spacing: -0.008em; }
+p { max-width: 72ch; }
+a { color: inherit; text-decoration-color: var(--pop); text-underline-offset: 3px; }
+.intro { color: var(--quiet); font-size: 19px; margin-top: 12px; }
+.sub { color: var(--quiet); margin-top: 4px; }
+section { margin-top: 60px; }
+:focus-visible { outline: 3px solid var(--flame); outline-offset: 2px; border-radius: 4px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg { display: block; }
+
+.switch { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.switch button { border: 1px solid var(--line); border-radius: 99px; padding: 5px 15px; font-size: 16px; color: var(--quiet); }
+.switch button:hover { color: var(--text); border-color: var(--dim); }
+.switch button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+
+/* A bar for every thinking level */
+.chart { --tall: 372px; display: flex; flex-wrap: wrap; margin-top: 22px; row-gap: 34px; }
+.team { flex: calc(var(--n) + .7) 1 calc(var(--n) * 54px + 30px); min-width: 0; }
+.plot { display: flex; align-items: flex-end; justify-content: center; gap: 6px; height: var(--tall); padding: 0 14px;
+        border-bottom: 2px solid var(--dim); background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 25%; }
+.bar { position: relative; flex: 0 1 62px; height: 100%; }
+.bar i { position: absolute; inset: auto 0 0; border-radius: 5px 5px 0 0; background: var(--fill); }
+.bar.part i { background: repeating-linear-gradient(-45deg, var(--fill) 0 7px, color-mix(in srgb, var(--fill) 55%, var(--bg)) 7px 12px); }
+.bar:hover i, .bar.picked i { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--flame); }
+.bar b { position: absolute; left: 0; right: 0; bottom: 7px; text-align: center; font-size: 25px; font-weight: 700; line-height: 1; color: var(--ink); letter-spacing: -0.02em; }
+.bar.part b { bottom: 4px; left: 3px; right: 3px; padding: 3px 0; border-radius: 4px; background: var(--fill); }
+.bar u { position: absolute; left: calc(50% - 1px); width: 2px; background: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 65%, transparent); }
+.bar u::before, .bar u::after { content: ""; position: absolute; left: -5px; width: 12px; height: 2px; background: var(--text); }
+.bar u::before { top: 0; } .bar u::after { bottom: 0; }
+.short .bar b { color: var(--text); font-size: 15px; font-weight: 600; letter-spacing: 0; white-space: nowrap; margin: 0 -8px; }
+.short .chart { --tall: 128px; }
+.short .plot { background: none; }
+.short .bar.part b { padding: 0; background: none; left: 0; right: 0; }
+.ticks { display: flex; justify-content: center; gap: 6px; padding: 7px 14px 0; }
+.ticks span { flex: 0 1 62px; text-align: center; font-size: 16px; color: var(--quiet); white-space: nowrap; }
+.who { text-align: center; padding: 5px 3px 0; line-height: 1.25; }
+.who b { display: block; font-size: 18px; font-weight: 700; }
+.who small { font-size: 14.5px; color: var(--quiet); }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 36px; }
+.head h2 { font-size: 23px; }
+.head span { color: var(--quiet); }
+
+.tile { display: flex; align-items: center; justify-content: center; height: 100%; min-height: 28px; border-radius: 4px; font-size: 14.5px; font-weight: 700; }
+#tip { position: fixed; z-index: 9; pointer-events: none; background: var(--bg); border: 1px solid var(--dim); border-radius: 10px; padding: 12px 15px;
+       font-size: 15px; line-height: 1.4; max-width: min(400px, calc(100vw - 20px)); opacity: 0; box-shadow: 0 8px 26px var(--shadow); }
+#tip.show { opacity: 1; }
+#tip b { display: block; font-size: 16px; }
+#tip p { color: var(--quiet); }
+#tip table { margin-top: 7px; border-collapse: collapse; }
+#tip td { padding: 1px 14px 1px 0; white-space: nowrap; }
+#tip td:first-child { color: var(--quiet); }
+
+#curve { margin-top: 14px; }
+#curve svg { width: 100%; height: auto; overflow: visible; }
+#curve text { font-size: 15px; fill: var(--quiet); }
+
+.versus { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; max-width: 800px; }
+.versus label { display: block; color: var(--quiet); font-size: 15px; }
+.versus label i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 7px; }
+select { font: inherit; width: 100%; margin-top: 5px; padding: 8px 10px; color: var(--text); background: var(--lift); border: 1px solid var(--line); border-radius: 8px; }
+.verdict { font-size: 21px; line-height: 1.4; margin: 22px 0 16px; text-wrap: pretty; }
+.verdict b { font-weight: 700; }
+.verdict span { display: block; color: var(--quiet); font-size: 17px; margin-top: 4px; }
+.duel { display: grid; grid-template-columns: 180px 1fr 130px; align-items: center; max-width: 900px; }
+.duel > * { border-top: 1px solid var(--line); height: 36px; display: flex; align-items: center; }
+.duel .far { color: var(--quiet); font-size: 15px; justify-content: flex-end; }
+.duel .name { font-size: 16.5px; }
+.duel > :nth-child(-n+3) { border: 0; height: 24px; }
+.duel .axis { justify-content: space-between; color: var(--quiet); font-size: 15px; }
+.duel svg { width: 100%; height: 36px; overflow: visible; }
+
+details { margin-top: 60px; border-top: 1px solid var(--line); padding-top: 18px; }
+summary { cursor: pointer; font-size: 19px; font-weight: 700; }
+.scroll { overflow-x: auto; margin: 14px 0 0; }
+.all { border-collapse: separate; border-spacing: 3px; min-width: 1040px; width: 100%; font-size: 14px; }
+.all th { font-weight: 600; font-size: 13px; line-height: 1.15; color: var(--quiet); vertical-align: bottom; padding: 0 2px 5px; }
+.all :is(th, td):first-child { text-align: left; white-space: nowrap; padding-right: 10px; }
+.all td { text-align: center; white-space: nowrap; }
+footer { margin-top: 40px; color: var(--quiet); font-size: 16px; }
+footer p + p { margin-top: 9px; }
+.strip { display: none; }
+
+.still { width: 1000px; max-width: none; padding: 38px 40px 28px; }
+.still .live { display: none; }
+.still .chart { flex-wrap: nowrap; }
+.still .who b { font-size: 17px; }
+.still .plot, .still .ticks { padding-left: 9px; padding-right: 9px; gap: 5px; }
+.still .strip { display: flex; justify-content: space-between; gap: 30px; margin-top: 26px; padding-top: 15px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 16px; line-height: 1.35; }
+.still .strip span:last-child { text-align: right; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  body:not(.still) { padding: 28px 16px 40px; }
+  body:not(.still) h1 { font-size: 34px; }
+  body:not(.still) .chart { --tall: 300px; }
+  body:not(.still) .short .chart { --tall: 110px; }
+  .team { flex-basis: 100%; }
+  .versus { grid-template-columns: 1fr; }
+  .duel { grid-template-columns: 124px 1fr 78px; }
+  .duel .name { font-size: 15px; } .duel .far { font-size: 13.5px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Hearthbench version 2</h1>
+  <p class="intro" id="intro"></p>
+</header>
+
+<div id="bars">
+  <div class="head"><h2 id="subject">Score out of 100</h2><span>Higher is better. The lines show the rough range.</span></div>
+  <div class="switch live" id="topic" role="group" aria-label="Questions to show"></div>
+  <div class="chart" id="scores"></div>
+  <div class="head"><h2 id="costname"></h2><span>Lower is better.</span></div>
+  <div class="switch live" id="spend" role="group" aria-label="What to measure"></div>
+  <div class="short"><div class="chart" id="costs"></div></div>
+</div>
+
+<div class="strip"><span id="range"></span><span id="stamp"></span></div>
+
+<section class="live">
+  <h2>Compare any two</h2>
+  <p class="sub">Click a bar above to put it here, or pick from the lists.</p>
+  <div class="versus">
+    <label><i style="background: var(--deep)"></i>First<select id="left"></select></label>
+    <label><i style="background: var(--flame)"></i>Second<select id="right"></select></label>
+  </div>
+  <p class="verdict" id="verdict" aria-live="polite"></p>
+  <div class="duel" id="duel"></div>
+</section>
+
+<section class="live">
+  <h2>Is more thinking worth the wait?</h2>
+  <p class="sub">Each dot is one thinking level. Up is better, right is slower.</p>
+  <div class="switch" id="chips" role="group" aria-label="Model to highlight"></div>
+  <div id="curve"></div>
+</section>
+
+<details class="live">
+  <summary>Every number in one table</summary>
+  <div class="scroll"><table class="all" id="all"></table></div>
+</details>
+
+<footer class="live">
+  <p id="notes"></p>
+  <p id="extra"></p>
+  <p>Version 2 is a draft, so its questions can still change. It's a different and harder test than version 1, so don't compare the two scores.
+     <a href="https://github.com/llostinthesauce/hearthbench/blob/main/docs/RESULTS.md">Every result</a> and
+     <a href="https://github.com/llostinthesauce/hearthbench">the code</a> are on GitHub.</p>
+</footer>
+<div id="tip" role="status"></div>
+
+<script>
+const DATA = /*DATA*/null;
+const STILL = document.body.classList.contains("still");
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
+const plural = (n, word) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+const clock = s => { const m = Math.round(s / 60); return s < 60 ? `${Math.max(1, Math.round(s))} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
+const KINDS = DATA.groups.flatMap(g => g.kinds.map(k => ({ ...k, group: g.title })));
+const ASKED = DATA.rounds * KINDS.length;
+// A row is one model at one thinking level. A question is [points, seconds, tokens, thinking characters, cut off].
+const ROWS = DATA.models.flatMap((m, mi) => m.levels.map((l, li) => ({ ...l, model: m, mi, li, id: `${mi}.${li}`, done: l.rounds === DATA.rounds })));
+const of = mi => ROWS.filter(r => r.mi === mi), row = id => ROWS.find(r => r.id === id);
+const best = DATA.models.map((_, i) => [...of(i)].sort((a, b) => b.score - a.score)[0]);
+const full = (r, what) => r[what] * ASKED / r.asked;      // an unfinished level, at the pace it has kept so far
+const state = { topic: "", spend: "seconds", focus: 0, turn: 0 };
+const INK = { off: "#fff", low: "#fff", medium: "#fff", high: "#1d1206", xhigh: "#1d1206", on: "#1d1206" };
+const tint = r => { const k = r.name.toLowerCase(); return `--fill: var(--${k}); --ink: ${INK[k]}`; };
+const scoreText = r => (r.margin == null ? `Score ${Math.round(r.score)}` : `Score ${Math.round(r.score)}, give or take ${Math.round(r.margin)}`) + (r.done ? "" : `, after ${r.rounds} of ${DATA.rounds} rounds`);
+
+// -- the bars --------------------------------------------------------------
+
+function bars() {
+  const group = DATA.groups.find(g => g.title === state.topic), value = r => group ? 100 * mean(group.kinds.map(k => r.kinds[k.id])) : r.score;
+  $("subject").textContent = group ? `${group.title}, percent of points` : "Score out of 100";
+  const team = (m, mi, bar, ticks) => `<div class="team" style="--n: ${m.levels.length}"><div class="plot">${of(mi).map(bar).join("")}</div>
+    ${ticks ? `<div class="ticks">${m.levels.map(l => `<span>${l.name.replace("Medium", "Med")}</span>`).join("")}</div>` : ""}
+    <div class="who"><b>${m.short}</b>${ticks ? `<small>${m.build}</small>` : ""}</div></div>`;
+  const shell = (r, inside, label) => `<button type="button" class="bar${r.done ? "" : " part"}" data-dot="${r.id}" style="${tint(r)}" aria-label="${r.model.name}, thinking ${r.name.toLowerCase()}: ${label}">${inside}</button>`;
+  $("scores").innerHTML = DATA.models.map((m, mi) => team(m, mi, r => {
+    const v = value(r), low = Math.max(0, r.score - r.margin), high = Math.min(100, r.score + r.margin);
+    return shell(r, `<i style="height: ${v}%"></i>${group || r.margin == null ? "" : `<u style="bottom: ${low}%; height: ${high - low}%"></u>`}<b${v < 9 ? ` style="color: var(--text); bottom: calc(${v}% + 5px)"` : ""}>${Math.round(v)}</b>`, group ? `${Math.round(v)}%` : scoreText(r));
+  }, true)).join("");
+  const what = state.spend, most = Math.max(...ROWS.map(r => full(r, what)));
+  $("costname").textContent = what === "seconds" ? `Time to answer all ${ASKED} questions` : `Tokens written for all ${ASKED} questions`;
+  $("costs").innerHTML = DATA.models.map((m, mi) => team(m, mi, r => {
+    const v = full(r, what), h = 78 * v / most, text = what === "seconds" ? (v < 3570 ? `${Math.round(v / 60)}m` : `${(v / 3600).toFixed(1)}h`) : `${Math.round(v / 1000)}K`;
+    return shell(r, `<i style="height: max(${h}%, 3px)"></i><b style="bottom: calc(${h}% + 6px)">${text}${what === "seconds" && r.slow ? "*" : ""}</b>`, text);
+  }, false)).join("");
+  mark();
+}
+const mark = () => document.querySelectorAll(".bar").forEach(b => b.classList.toggle("picked", !STILL && [$("left").value, $("right").value].includes(b.dataset.dot)));
+
+// From a cold coal at 0 to a glowing one at 100, with whichever text color reads better on it.
+const RAMP = [[49, 65, 74], [138, 59, 34], [242, 138, 48]];
+function heat(share, inside, attrs = "") {
+  const at = 2 * share, from = Math.min(1, Math.floor(at)), mix = RAMP[from].map((v, i) => Math.round(v + (RAMP[from + 1][i] - v) * (at - from)));
+  const light = mix.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  return `<div class="tile" ${attrs} style="background: rgb(${mix}); color: ${1.05 / (light + .05) > (light + .05) / .056 ? "#fff" : "#1b1206"}">${inside}</div>`;
+}
+// -- the tooltip -----------------------------------------------------------
+
+const tip = $("tip"), hide = () => { tip.className = ""; };
+function show(target, html) {
+  tip.innerHTML = html; tip.className = "show";
+  const a = target.getBoundingClientRect(), b = tip.getBoundingClientRect(), pad = 10;
+  const left = Math.min(Math.max(pad, a.left + a.width / 2 - b.width / 2), innerWidth - b.width - pad);
+  const body = target.querySelector("i"), top = body ? body.getBoundingClientRect().top : a.top, above = top - b.height - 16;
+  tip.style.left = `${left}px`; tip.style.top = `${above > pad ? above : a.bottom + 8}px`;
+}
+const pointsText = q => q[4] ? "hit the length limit" : q[0] >= .999 ? "all points" : q[0] ? `${Math.round(q[0] * 100)}% of points` : "no points";
+function explain(target) {
+  const cell = target.closest?.("[data-row]"), dot = target.closest?.("[data-dot]");
+  if (cell) {
+    const r = row(cell.dataset.row), kind = KINDS.find(k => k.id === cell.dataset.of);
+    show(cell, `<b>${kind.title}</b><p>${r.model.name}, thinking ${r.name.toLowerCase()}</p><table>` + r.questions[kind.id].map((q, i) =>
+      `<tr><td>${i + 1}</td>` + (q ? `<td>${pointsText(q)}</td><td>${clock(q[1])}</td><td>${plural(q[2], "token")}</td>` : `<td>not asked yet</td>`) + "</tr>").join("") + "</table>");
+  } else if (dot) {
+    const r = row(dot.dataset.dot);
+    show(dot, `<b>${r.model.name}, thinking ${r.name.toLowerCase()}</b><p>${scoreText(r)}<br>${clock(r.seconds)} for ${r.asked} questions<br>${plural(r.tokens, "token")} written${r.cut ? `<br>${plural(r.cut, "answer")} hit the length limit` : ""}</p>`);
+  } else hide();
+}
+
+// -- score against time ----------------------------------------------------
+
+function curve() {
+  const W = Math.max(330, $("curve").clientWidth), narrow = W < 640, H = narrow ? 380 : 440, L = 40, R = narrow ? 18 : 178, T = 22, B = 46;
+  const cost = r => full(r, "seconds"), all = ROWS.map(cost), lo = Math.log(Math.min(...all) / 1.25), hi = Math.log(Math.max(...all) * 1.2);
+  const x = v => L + (Math.log(v) - lo) / (hi - lo) * (W - L - R), y = v => T + (100 - Math.min(100, Math.max(0, v))) / 100 * (H - T - B);
+  const ticks = [5, 10, 20, 30, 60, 120, 240, 480].map(m => [m * 60, m < 60 ? `${m} min` : `${m / 60} h`]);
+  const halo = "paint-order:stroke;stroke:var(--bg);stroke-width:5px";
+  let out = [0, 25, 50, 75, 100].map(v => `<path d="M${L} ${y(v)}H${W - R}" stroke="var(--line)"/><text x="${L - 10}" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join("");
+  out += ticks.filter(([v]) => Math.log(v) > lo && Math.log(v) < hi).filter((_, i) => !narrow || i % 2 === 0).map(([v, name]) => `<text x="${x(v)}" y="${H - B + 24}" text-anchor="middle">${name}</text>`).join("");
+  const order = DATA.models.map((_, i) => i).filter(i => i !== state.focus).concat(state.focus), named = [];
+  for (const mi of order) {
+    const on = mi === state.focus, rows = of(mi), color = on ? "var(--deep)" : "var(--dim)", at = rows.map(r => [x(cost(r)), y(r.score)]);
+    out += `<path d="M${at.map(p => p.join(" ")).join("L")}" fill="none" stroke="${color}" stroke-width="${on ? 3 : 2}" stroke-linejoin="round"/>`;
+    rows.forEach((r, i) => {
+      const [px, py] = at[i];
+      if (on && r.margin != null) out += `<path d="M${px} ${y(r.score + r.margin)}V${y(r.score - r.margin)}" stroke="${color}" stroke-width="1.5" opacity=".7"/>`;
+      out += `<g data-dot="${r.id}" tabindex="0" role="img" aria-label="${r.model.name}, ${r.name}: ${scoreText(r)}, ${clock(r.seconds)}"><circle cx="${px}" cy="${py}" r="15" fill="transparent"/><circle cx="${px}" cy="${py}" r="${on ? 7 : 5}" fill="${r.done ? color : "var(--bg)"}" stroke="${r.done ? "var(--bg)" : color}" stroke-width="2"/></g>`;
+      if (on) {
+        const next = at[i + 1], before = next && (i === 0 || Math.abs(px - next[0]) < 60);
+        out += `<text x="${px + (before ? -10 : 10)}" y="${py + 23}" text-anchor="${before ? "end" : "start"}" style="fill:var(--text);font-weight:600;${halo}">${r.name}</text>`;
+      }
+    });
+    if (!on) named.push({ text: rows[0].model.short, x: at.at(-1)[0] + 14, y: at.at(-1)[1] + 5 });
+  }
+  if (!narrow) {
+    named.sort((a, b) => a.y - b.y).forEach((n, i, list) => { const up = list[i - 1]; if (up && n.y - up.y < 18 && Math.abs(n.x - up.x) < 170) n.y = up.y + 18; });
+    out += named.map(n => `<text x="${n.x}" y="${n.y}" style="${halo}">${n.text}</text>`).join("");
+  }
+  out += `<text x="${L}" y="${H - 2}">Time to answer all ${ASKED} questions</text><text x="0" y="12">Score</text>`;
+  $("curve").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Score against time">${out}</svg>`;
+}
+
+// -- compare ---------------------------------------------------------------
+
+function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function compare() {
+  const a = row($("left").value), b = row($("right").value);
+  const label = r => `${r.model.name} ${/O[nf]/.test(r.name) ? "with thinking" : "on"} ${r.name.toLowerCase()}`;
+  const rounds = [...Array(Math.min(a.rounds, b.rounds)).keys()];
+  const gaps = KINDS.map(k => rounds.map(i => a.questions[k.id][i][0] - b.questions[k.id][i][0]));
+  const gap = 100 * mean(gaps.map(mean)), draw = random(7), tries = [];
+  for (let t = 0; t < 4000; t++) tries.push(100 * mean(gaps.map(g => mean(g.map(() => g[Math.floor(draw() * g.length)])))));
+  tries.sort((p, q) => p - q);
+  // Three rounds a kind vary less when redrawn than fresh rounds would, so widen the range to make up for it.
+  const wide = Math.sqrt(rounds.length / Math.max(1, rounds.length - 1)), low = gap + (tries[100] - gap) * wide, high = gap + (tries[3899] - gap) * wide;
+  const n = Math.round(Math.abs(gap)), [win, lose] = gap > 0 ? [a, b] : [b, a], [from, to] = (gap > 0 ? [low, high] : [-high, -low]).map(Math.round);
+  const slow = a.seconds / a.asked > b.seconds / b.asked ? [a, b] : [b, a], times = (slow[0].seconds / slow[0].asked) / (slow[1].seconds / slow[1].asked);
+  const wait = times < 1.15 ? "Both took about as long." : `${label(slow[0])} took ${times < 10 ? times.toFixed(1) : Math.round(times)} times as long.`;
+  const real = Math.round(low) > 0 || Math.round(high) < 0, apart = win.score - win.margin > lose.score + lose.margin;
+  let text;
+  if (a === b) text = "<b>That's the same thing twice.</b> Pick two different ones.";
+  else if (rounds.length < 2) text = `<b>Too early to say.</b><span>They share only one finished round so far. ${wait}</span>`;
+  else if (real) text = `<b>${label(win)} is ${apart ? "clearly" : "probably"} ahead, by ${plural(n, "point")}.</b><span>The likely gap is between ${from} and ${to} points. ${wait}</span>`;
+  else text = `<b>Call it a tie.</b><span>${n ? `${label(win)} scored ${plural(n, "point")} more, but that could be chance` : "They scored the same"}. The real gap could be anywhere from ${from < 0 ? `${plural(-from, "point")} behind` : "level"} to ${to} ahead. ${wait}</span>`;
+  $("verdict").innerHTML = text;
+  $("duel").innerHTML = `<div></div><div class="axis"><span>0%</span><span>Points earned</span><span>100%</span></div><div></div>` + KINDS.map(k => {
+    const [p, q] = [a, b].map(r => 100 * mean(rounds.map(n => r.questions[k.id][n][0]))), d = Math.round(p - q), x = v => 1.5 + v * .97;
+    const dots = Math.abs(p - q) < 1 ? `<circle cx="${x(p)}%" cy="18" r="7.5" fill="var(--deep)"/><circle cx="${x(p)}%" cy="18" r="3.5" fill="var(--flame)"/>`
+      : `<line x1="${x(p)}%" x2="${x(q)}%" y1="18" y2="18" stroke="${d > 0 ? "var(--deep)" : "var(--flame)"}" stroke-width="4" opacity=".5"/><circle cx="${x(q)}%" cy="18" r="7.5" fill="var(--flame)"/><circle cx="${x(p)}%" cy="18" r="7.5" fill="var(--deep)"/>`;
+    return `<div class="name">${k.title}</div><div><svg role="img" aria-label="${Math.round(p)}% against ${Math.round(q)}%"><line x1="${x(0)}%" x2="${x(100)}%" y1="18" y2="18" stroke="var(--line)"/>${dots}</svg></div><div class="far">${d ? `${d > 0 ? "First" : "Second"} by ${Math.abs(d)}` : "Even"}</div>`;
+  }).join("");
+  mark();
+}
+
+// -- wiring ----------------------------------------------------------------
+
+function choice(id, options, key, after) {
+  const box = $(id), draw = () => box.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(state[key] === options[i][0])));
+  options.forEach(([value, text]) => box.append(el("button", { type: "button", textContent: text, onclick() { state[key] = value; draw(); after(); } })));
+  draw();
+}
+const running = DATA.models.filter(m => m.levels.some(l => l.rounds < DATA.rounds));
+const COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][DATA.models.length] ?? DATA.models.length;
+const names = running.map(m => m.short).join(" and ");
+$("intro").textContent = `${COUNT} local models on one MacBook Pro (M5 Pro, 64 GB). Each answered the same ${ASKED} questions at every thinking level it has.`;
+$("range").innerHTML = "Where two ranges overlap, call it a tie." + (running.length ? `<br>Striped: ${names} is still on its last round.` : "")
+  + (ROWS.some(r => r.slow) ? "<br>* Too long. The Mac ran slowly for part of this one." : "");
+$("stamp").innerHTML = `Version 2 draft, ${DATA.tested}<br>github.com/llostinthesauce/hearthbench`;
+$("notes").textContent = `Last tested ${DATA.tested}. All answers are graded by code. Every kind of question counts the same, and partly right answers earn part of the points. An answer that ran past ${DATA.limit.toLocaleString("en-US")} tokens, thinking included, gets none. Ranges are a rough 95%, so where two overlap, call it a tie.`
+  + (running.length ? ` ${names} is still on its last round.` : "");
+$("extra").textContent = (ROWS.some(r => r.slow) ? "* " : "") + DATA.notes.join(" "); $("extra").hidden = !DATA.notes.length;
+bars();
+if (!STILL) {
+  for (const id of ["left", "right"]) DATA.models.forEach((m, mi) => {
+    const group = el("optgroup", { label: `${m.name}, ${m.build}` });
+    of(mi).forEach(r => group.append(el("option", { value: r.id, textContent: `${m.name}, thinking ${r.name.toLowerCase()}` })));
+    $(id).append(group);
+  });
+  $("left").value = best[0].id; $("right").value = (best[1] || ROWS[1]).id;
+  $("left").onchange = $("right").onchange = compare;
+  choice("topic", [["", "All questions"], ...DATA.groups.map(g => [g.title, g.title])], "topic", bars);
+  choice("spend", [["seconds", "Time"], ["tokens", "Tokens"]], "spend", bars);
+  $("bars").addEventListener("click", e => {
+    const bar = e.target.closest(".bar");
+    if (bar) { $(state.turn++ % 2 ? "right" : "left").value = bar.dataset.dot; compare(); }
+  });
+  choice("chips", DATA.models.map((m, i) => [i, m.short]), "focus", curve);
+  $("all").innerHTML = `<tr><th>Model and thinking level</th><th>Score</th>${KINDS.map(k => `<th title="${k.about}">${k.title}</th>`).join("")}<th>Cut off</th><th>Tokens</th><th>Time</th></tr>`
+    + ROWS.map(r => `<tr><td>${r.model.short}, ${r.name.toLowerCase()}</td><td><b>${Math.round(r.score)}</b>${r.margin == null ? "" : ` ± ${Math.round(r.margin)}`}</td>${KINDS.map(k => `<td>${heat(r.kinds[k.id], Math.round(100 * r.kinds[k.id]), `data-row="${r.id}" data-of="${k.id}"`)}</td>`).join("")}<td>${r.cut}</td><td>${Math.round(r.tokens / 1000)}K</td><td>${clock(r.seconds)}</td></tr>`).join("");
+  curve(); compare();
+  new ResizeObserver(curve).observe($("curve"));
+  document.addEventListener("pointerover", e => explain(e.target));
+  document.addEventListener("focusin", e => { if (e.target.matches(":focus-visible")) explain(e.target); });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
+}
+</script>
+</body>
+</html>

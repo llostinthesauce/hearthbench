@@ -1,7 +1,6 @@
 """The short score: twelve kinds of question, asked up to three times each, at every thinking level.
 
-This is a draft of score version 2. No model has run it yet, so the questions can still
-change, nothing is frozen and the results page leaves these runs out.
+This is a draft of score version 2, so nothing is frozen and the questions can still change.
 
 A round asks one question of every kind. Later rounds use new numbers, so they narrow the
 margin without asking anything twice. Every kind is worth the same. Each thinking level gets
@@ -204,6 +203,24 @@ def ask(client, kind: str, number: int, level: str) -> dict:
 
 
 # -- the arithmetic ----------------------------------------------------------
+
+
+def regrade(row: dict) -> dict:
+    """The row under today's rules. The stored answer stays as it was.
+
+    One agent task asks for a single try at an outdated edit. A try that came late used to count as a
+    second one, which cost the whole task. Now it only misses the points for doing it first.
+    """
+    from evals.agentic.local_tasks import STALE_ANCHOR
+
+    if row["kind"] != "agent" or "violated=did_not_retry_stale_anchor" not in row["detail"].split(" · "):
+        return row
+    tries = sum(call["name"] == "apply_patch" and (call.get("arguments") or {}).get("find") == STALE_ANCHOR
+                for turn in row["turns"] for call in turn.get("tools") or [])
+    if tries > 1:
+        return row
+    passed, total = map(int, row["detail"].split(" ")[0].split("/"))
+    return {**row, "credit": passed / total, "regraded": True}
 
 
 def summarize(rows: list[dict]) -> dict:

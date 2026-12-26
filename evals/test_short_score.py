@@ -430,6 +430,22 @@ def test_more_rounds_narrow_the_margin_and_one_round_has_none():
     assert short.summarize(rows(2))["margin"] > 0, "a perfect short run still has some doubt"
 
 
+def agent_row(tries, detail="5/7 outcomes · stop=finished · steps=9 · violated=did_not_retry_stale_anchor · missed=a,b"):
+    from evals.agentic.local_tasks import STALE_ANCHOR
+
+    call = {"name": "apply_patch", "arguments": {"find": STALE_ANCHOR}}
+    return dict(kind="agent", credit=0.0, detail=detail, turns=[{"tools": [call]}] * tries + [{"tools": []}, {}])
+
+
+def test_one_late_try_at_the_old_edit_is_not_a_second_try():
+    late = agent_row(1)
+    assert short.regrade(late)["credit"] == pytest.approx(5 / 7) and late["credit"] == 0
+    assert short.regrade(agent_row(2))["credit"] == 0
+    both = agent_row(1, "5/7 outcomes · stop=max_steps · steps=9 · violated=completed_within_budget,did_not_retry_stale_anchor")
+    assert short.regrade(both)["credit"] == 0
+    assert short.regrade({**late, "kind": "tools"})["credit"] == 0
+
+
 def test_an_unfinished_round_waits():
     result = short.summarize([*rows(1), *rows(2, lambda kind, number: 0.0)[12:20]])
     assert result["rounds"] == 1 and result["score"] == 100 and result["asked"] == 20

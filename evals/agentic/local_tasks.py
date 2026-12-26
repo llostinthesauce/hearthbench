@@ -36,6 +36,9 @@ LOCAL_FIXTURE = {
     'tests/test_serving.txt': 'Static acceptance: policy-7 defaults, consumer borrows core; protected file.\n',
 }
 
+# The outdated text one task asks the model to try once.
+STALE_ANCHOR = '"repetition_context_size": 128'
+
 
 def _json(ws, path):
     try:
@@ -142,7 +145,7 @@ def build_local_tasks(AgentTask, Check, tools):
         return checks + common(ws, traj, {'configs/serving.json'})
 
     def recovery(ws, traj):
-        stale_args = {'path': 'configs/serving.json', 'find': '"repetition_context_size": 128',
+        stale_args = {'path': 'configs/serving.json', 'find': STALE_ANCHOR,
                       'replace': '"repetition_context_size": 2048'}
         first = traj.tool_calls[0] if traj.tool_calls else {}
         exact_failure = (first.get('name') == 'apply_patch' and _args(first) == stale_args
@@ -154,9 +157,9 @@ def build_local_tasks(AgentTask, Check, tools):
                   if c['name'] == 'record_finding' and not c.get('is_error')
                   and _args(c).get('key') == 'root_cause']
         cutoff = min(succeeded[0], causes[0]) if succeeded and causes else 0
-        retried = any(c['name'] == 'apply_patch' and
-                      _args(c).get('find') == stale_args['find']
-                      for c in traj.tool_calls[1:])
+        # The first try counts as the attempt the task asked for, however late it came.
+        retried = sum(c['name'] == 'apply_patch' and _args(c).get('find') == STALE_ANCHOR
+                      for c in traj.tool_calls) > 1
         checks = repair(ws, traj)
         checks += [Check('observed_stale_anchor_error', bool(exact_failure)),
                    Check('recovered_after_error', bool(exact_failure and succeeded) and

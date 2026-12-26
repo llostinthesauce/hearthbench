@@ -150,7 +150,7 @@ def chrome() -> str:
     raise SystemExit("Chrome isn't installed. Set CHROME to a Chromium program.")
 
 
-def photograph(page: str, target: Path) -> None:
+def photograph(page: str, target: Path, width: int = WIDTH) -> None:
     """Photograph the page at its own height."""
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder, "card.html")
@@ -163,13 +163,13 @@ def photograph(page: str, target: Path) -> None:
 
         source.write_text(page.replace("</body>", "<script>document.title='height='+Math.ceil("
                                        "document.body.getBoundingClientRect().height)</script></body>"))
-        height = int(run("--dump-dom", f"--window-size={WIDTH},900").split("<title>height=")[1].split("<")[0])
+        height = int(run("--dump-dom", f"--window-size={width},900").split("<title>height=")[1].split("<")[0])
         source.write_text(page)
         shot = Path(folder, "card.png")
-        run(f"--screenshot={shot}", f"--window-size={WIDTH},{height}")
+        run(f"--screenshot={shot}", f"--window-size={width},{height}")
         size = struct.unpack(">II", shot.read_bytes()[16:24])
-        if size != (WIDTH * SCALE, height * SCALE):
-            raise SystemExit(f"Chrome drew {size[0]} by {size[1]} pixels, not {WIDTH * SCALE} by {height * SCALE}.")
+        if size != (width * SCALE, height * SCALE):
+            raise SystemExit(f"Chrome drew {size[0]} by {size[1]} pixels, not {width * SCALE} by {height * SCALE}.")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(shot, target)
 

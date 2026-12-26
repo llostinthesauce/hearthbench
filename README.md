@@ -1,23 +1,97 @@
 # hearthbench
 
-Serves, inventories and benchmarks local LLMs on Apple Silicon Macs, using MLX and llama.cpp. It's for people who already keep model weights on their own machine and want one command to run them and a consistent way to compare them.
+Serves and benchmarks local LLMs on Apple Silicon Macs, using MLX and llama.cpp. It's for people who keep model weights on their own machine and want one command to run them and a consistent way to compare them.
 
-It was built and measured on a single M5 Pro MacBook Pro with 64 GB of memory. Other Macs are untested.
+Everything here was measured on one M5 Pro MacBook Pro with 64 GB of memory. Other Macs are untested.
 
-[![Scorecard for five local models. The table under Results has the same numbers.](docs/images/scorecard.png)](docs/RESULTS.md)
+There are two scores, both out of 100 and both graded by code. [How they work](docs/SCORE.md).
+
+- **[Version 2](#version-2-what-does-thinking-buy)** is new and still a draft. It's a short, hard test that runs at every thinking level a model has.
+- **[Version 1](#version-1-the-full-test)** is the full test: 174 tasks at a model's highest thinking level.
+
+They're different tests, so don't compare a score from one with a score from the other.
+
+## Version 2: what does thinking buy?
+
+[![Version 2 scores and times for every model at every thinking level. The table below has the same scores.](docs/images/v2.png)](docs/RESULTS.md)
+
+There's an interactive version too. Download [this page](docs/index.html) and open it in a browser to compare any two settings and see how every question went.
+
+<!-- results:v2:start -->
+
+| Model | Thinking off | Thinking low | Thinking medium | Thinking high | Thinking xhigh | Thinking on | Tested |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B, MLX 4-bit | — | 85 ± 8 | 95 ± 6 | 95 ± 7 | **97 ± 7** | — | Dec 25, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | 65 ± 11 | **88 ± 9** | 86 ± 9 | — | 85 ± 8 | — | Dec 25, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | 32 ± 8 | **88 ± 8** | — | 87 ± 9 | 80 ± 12 | — | Dec 24, 2026 |
+| Gemma 4 12B, GGUF QAT Q4_0 | 42 ± 9 | — | — | — | — | **67 ± 14** | Dec 24, 2026 |
+| Gemma 4 E4B, MLX 4-bit | 17 ± 8 | — | — | — | — | **38 ± 9** | Dec 24, 2026 |
+
+<!-- results:v2:end -->
+
+- **Some thinking helps a lot.** Every model that can turn it off scored over 20 points higher at its best thinking level.
+- **More thinking mostly doesn't.** Both Qwens score about the same at low as at any level above it. Muse probably gains a little from low to medium, then stops: medium ties xhigh in a third of the time.
+- **A model can think itself out of room.** With thinking on, Gemma 4 12B hit the length limit on 8 of 36 questions. That's most of the points it lost.
+
+A model's best level is in bold. The ± is a rough 95% range, so where two overlap, call it a tie.
+
+## Version 1: the full test
+
+[![Scorecard for version 1. The table below has the same numbers.](docs/images/scorecard.png)](docs/RESULTS.md)
+
+<!-- results:v1:start -->
+
+| Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B, MLX 4-bit | **95 ± 6** | 96% | 100% | 96% | 94% | 87% | 33 | 1 h 38 min | Dec 24, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | **86 ± 7** | 98% | 80% | 86% | 67% | 93% | 58 | 46 min | Dec 24, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | **85 ± 6** | 80% | 100% | 75% | 67% | 100% | 11 | 6 h 46 min | Dec 24, 2026 |
+| Gemma 4 12B, GGUF QAT Q4_0 | **80 ± 7** | 85% | 80% | 78% | 67% | 88% | 28 | 4 h 25 min | Dec 24, 2026 |
+| Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
+
+<!-- results:v1:end -->
+
+- **Muse has the top score, but not a proven win.** It's clearly ahead of both Gemmas. Its range still overlaps both Qwens.
+- **Qwen4 is the quickest by far.** It finished in 46 minutes. Qwen3.8 scored about the same and took almost seven hours.
+- **Gemma 4 12B is good at single tool calls and weak at longer jobs.** It got all 23 tool calls right and 3 of 8 agent tasks.
+
+## Before the score
+
+The published runs from April to December 2026, one row per model. They used different tasks and settings, so I put them all in the same units, percent right and tokens a second, but didn't turn them into scores. Use this to see what's been tried, not to rank models.
+
+<!-- results:history:start -->
+
+| Model | Build | Builds tried | Small tests | Everyday work | Hard problems | Challenge questions | Output tok/s | Weights | Last run |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B | MLX 4-bit | 1 | — | 100% | 93% | 94% | 18 | 20 GB | Dec 19, 2026 |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 1 | — | 96% | 80% | 83% | 49 | 50 GB | Dec 19, 2026 |
+| Qwen3.8 27B | GGUF Q5_K_M | 8 | 99% | 95% | — | 73% | 12 | 21 GB | Dec 19, 2026 |
+| Qwen4 35B A3B | MLX oQ6e with MTP | 2 | 96% | 98% | 73% | 78% | 71 | 49 GB | Dec 19, 2026 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M | 4 | 96% | — | — | — | 68 | 22 GB | Dec 4, 2026 |
+| Gemma 4 12B | GGUF QAT Q4_0 | 1 | — | — | — | — | 32 | 7 GB | Nov 13, 2026 |
+| Gemma 4 E4B | MLX 4-bit | 1 | — | — | — | — | 51 | 7 GB | Nov 13, 2026 |
+| Muse Glimmer 30B | GGUF Q4_K_M | 2 | — | — | — | — | 16 | 17 GB | Nov 13, 2026 |
+| Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | 4 | — | — | — | — | 75 | 14 GB | Jun 13, 2026 |
+| Gemma 4 31B | MLX 4-bit | 3 | — | — | — | — | 9 | 18 GB | Jun 13, 2026 |
+| Qwen3.5 27B | MLX 4-bit | 1 | — | — | — | — | 15 | 16 GB | Jun 13, 2026 |
+| Qwen3.5 35B A3B | MLX 4-bit | 2 | — | — | — | — | 99 | 20 GB | Jun 13, 2026 |
+| Gemma 4 31B base | MLX 4-bit | 1 | — | — | — | — | 14 | 18 GB | May 8, 2026 |
+| Granite 4.0 H Tiny | MLX 4-bit | 3 | — | — | — | — | 102 | 4 GB | May 8, 2026 |
+| Qwen3.6 27B | GGUF Q4_K_M | 2 | — | — | — | — | 15 * | 16 GB | May 8, 2026 |
+
+<!-- results:history:end -->
+
+A dash means there's no full result. **Small tests** averages eight short sets, such as tool calls and finding a fact. A star marks a speed measured on the engine alone, without a server. [Every result](docs/RESULTS.md) has the other builds, the conditions and where each file came from.
 
 ## What it does
 
-- **Finds models.** Scans LM Studio's model folder and skips anything that looks incomplete. For MLX it reads each safetensors header and checks the tensor offsets against the file size, which catches a half-finished download. The GGUF check is lighter. It looks at the file header, a minimum size and whether every shard of a split file is there, so a GGUF that was cut off partway can still get through.
+- **Finds models.** Scans LM Studio's model folder and skips anything that looks incomplete. The check is thorough for MLX. For GGUF it's lighter, so a file that was cut off partway can still get through.
 - **Serves them.** `llm serve` picks a backend from the files on disk and starts it on a fixed local port. Family names such as `qwen27` resolve to a preferred build.
 - **Repairs `mlx_lm`.** The MLX text server needs four fixes that aren't upstream. They're kept as [patches](patches/mlx_lm/README.md), and the launcher refuses to start `mlx_lm` if one is missing.
-- **Tests behavior.** Evals cover tool calling, multi-step agent tasks, reasoning, grounding, long context, instruction following and determinism. Everything is scored by code; no eval uses another model as the judge.
-- **Runs everyday tasks.** `llm bench work` gives one or two models the same 15 seeded tasks, such as code review and reconciling data. It can also produce a blind side-by-side review sheet.
-- **Gives one score.** `llm bench score` runs a model through 174 fixed tasks and scores it out of 100. [How the score works](docs/SCORE.md).
-- **Keeps a results log.** `llm results` rebuilds [one page](docs/RESULTS.md) from every stored run.
-- **Reports gaps.** An unfinished run is marked `exhaustive: false`. An eval that aborted counts as missing, not as zero.
+- **Scores them.** Tool calls, agent tasks, reasoning, long documents and everyday work, all graded by code. No model judges another.
+- **Reports gaps.** An unfinished run is marked as unfinished. A test that failed to run counts as missing, not as zero.
 
-Servers bind to `127.0.0.1` by default, inference is local, and there's no telemetry. A few commands do go online when you ask them to: `llm update --check`, anything with `--fetch`, `llm bench --prepare-tokenizer`, and the showdown's model downloader.
+Servers bind to `127.0.0.1` by default, inference is local, and there's no telemetry. Nothing goes online unless you ask it to check for updates or download models, question sets or a tokenizer.
 
 ## Quick start
 
@@ -62,7 +136,7 @@ Any OpenAI-compatible client can now use `http://127.0.0.1:8080/v1` for llama.cp
 | `llm doctor` | Read-only check for missing fixes, bad paths and unsafe endpoints |
 | `llm models sync` | Rescan after adding or removing weights |
 | `llm models inspect qwen27 --backend llamacpp` | Show the resolved context and sampling settings, and where each came from |
-| `llm results` | Rebuild the results page and the table above from stored runs |
+| `llm results` | Rebuild the results page and the tables above from stored runs |
 | `llm update --check` | Compare installed runtimes with current releases |
 | `llm pi sync` | Preview matching settings for the Pi coding agent. `--apply` writes them, with backups |
 
@@ -76,7 +150,8 @@ llm bench work --model qwen4 --compare qwen27     # 15 everyday tasks, two model
 llm bench challenge --fetch --dry-run             # download a small public question set
 llm bench challenge --model qwen27                # run it
 llm bench score --model gemma4e4b --quick         # check the setup for a score run
-llm bench score --model gemma4e4b                 # all 174 tasks, one score out of 100
+llm bench score --model gemma4e4b                 # version 1: all 174 tasks
+llm bench score --model gemma4e4b --draft         # version 2: every thinking level
 ```
 
 Two of the 15 everyday tasks run the Pi coding agent, so they need it installed. Without `--model`, `work` uses the configured oMLX model and stops if there isn't one. Results go to `results/`, which Git ignores, and `llm results` adds them to the results page. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) explains the scoring and which numbers can be compared.
@@ -110,55 +185,6 @@ The fixes cover problems found in use:
 | Explicit zero penalties | A request can't switch off a penalty the server sets by default |
 
 Reinstalling `mlx-lm` silently removes all four. `llm doctor` names any that are missing, and `scripts/apply_serving_patches.py` puts them back.
-
-## Results
-
-The Hearthbench score is out of 100, where 100 means full marks on 174 fixed tasks. [Here's what counts and how](docs/SCORE.md). **[See every result](docs/RESULTS.md)** for the other builds, the conditions and where each file came from.
-
-<!-- results:start -->
-
-| Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B, MLX 4-bit | **95 ± 6** | 96% | 100% | 96% | 94% | 87% | 33 | 1 h 38 min | Dec 24, 2026 |
-| Qwen4 35B A3B, MLX oQ6e with MTP | **86 ± 7** | 98% | 80% | 86% | 67% | 93% | 58 | 46 min | Dec 24, 2026 |
-| Qwen3.8 27B, GGUF Q5_K_M | **85 ± 6** | 80% | 100% | 75% | 67% | 100% | 11 | 6 h 46 min | Dec 24, 2026 |
-| Gemma 4 12B, GGUF QAT Q4_0 | **80 ± 7** | 85% | 80% | 78% | 67% | 88% | 28 | 4 h 25 min | Dec 24, 2026 |
-| Gemma 4 E4B, MLX 4-bit | **62 ± 8** | 72% | 33% | 73% | 50% | 91% | 41 | 1 h 19 min | Dec 23, 2026 |
-
-The older runs below used only some of those tasks, so they don't have a score:
-
-| Model | Everyday work | Hard problems | Challenge questions | Output tok/s | First answer | Weights | Tested |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Muse Glimmer 1.5 30B, MLX 4-bit | 100% | 14/15 | 17/18 | 18 | 183 s | 20 GB | Dec 19, 2026 |
-| Qwen4 35B A3B, MLX oQ6e with MTP | 98% | 11/15 | 14/18 | 71 | 57 s | 49 GB | Dec 19, 2026 |
-| NemoChonk Nano 95B A7B Preview, MLX oQ3e with MTP | 96% | 12/15 | 5/6 | 49 | 148 s | 50 GB | Dec 19, 2026 |
-| Qwen3.8 27B, GGUF Q5_K_M | 95% | not run | 8/11 | 12 | 113 s | 21 GB | Dec 19, 2026 |
-
-<!-- results:end -->
-
-- **±** is a rough 95% range. If two scores' ranges overlap, call it a tie.
-- **Everyday work** is tasks such as code review, reconciling data and using tools.
-- **Hard problems** is 15 agent, logic and math tasks with provable answers.
-- **Challenge questions** is a small sample of public questions. In the older table some models did fewer rounds, so their totals are smaller.
-- **First answer** is how long the model reasoned before its reply started, on a 1,000-token prompt.
-
-Every model runs at its highest reasoning setting.
-
-What the scored runs show:
-
-- **Muse has the top score, but not a proven win.** It's clearly ahead of both Gemmas. Its range still overlaps both Qwens.
-- **Qwen4 is the quickest by far.** It finished all 174 tasks in 46 minutes. Qwen3.8 scored about the same and took almost seven hours.
-- **Qwen3.8 loses points for double-checking.** It solved every hard problem. But in ten tool workflows it did every step, then read the record once more, which this version counts as a fail.
-- **Gemma 4 12B is good at single tool calls and weak at longer jobs.** It got all 23 tool calls right and 3 of 8 agent tasks.
-- **The grading code is a little harsh.** An AI model reviewed every answer the top four lost points on. It found four to six right answers per model marked wrong, worth about a point each. Fixing them wouldn't change the order.
-
-What I took from the December 19 runs:
-
-- **Everyday work doesn't separate these four.** They all scored about 95% or more, so look at the harder questions instead.
-- **Muse did best on the harder questions and made me wait for it.** Its typical everyday task took 88 seconds, against 13 for Qwen4.
-- **Qwen4 is the quickest, but it often adds Markdown to answers that should be bare.** That happened on 7 of its 14 right challenge answers, so a program reading its output has to allow for it.
-
-I also compared nine builds of one model to see what lower precision costs, in the [Qwen3.8-27B study](docs/QWEN38_SHOWDOWN.md#results).
 
 ## Configuration
 
@@ -207,6 +233,7 @@ The smoke test is a static check. It compiles every script, looks for duplicated
 | Guide | Covers |
 |---|---|
 | [Serving](docs/SERVING.md) | Ports, lifecycle, every setting and the `mlx_lm` fixes |
+| [Scores](docs/SCORE.md) | What versions 1 and 2 ask, how they grade and how to run them |
 | [Results](docs/RESULTS.md) | Every published result, with conditions and sources |
 | [Benchmarks](docs/BENCHMARKS.md) | Methods, metrics and scoring |
 | [Agent benchmark](docs/AGENTIC_BENCHMARK.md) | A short set of agent tasks |

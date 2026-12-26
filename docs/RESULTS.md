@@ -4,6 +4,60 @@ Every published result from this repo, measured on one M5 Pro MacBook Pro with 6
 
 `llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.
 
+## Hearthbench score v2 (draft)
+
+| Model | Thinking off | Thinking low | Thinking medium | Thinking high | Thinking xhigh | Thinking on | Tested |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B, MLX 4-bit | — | 85 ± 8 | 95 ± 6 | 95 ± 7 | **97 ± 7** | — | Dec 25, 2026 |
+| Qwen3.8 27B, GGUF Q5_K_M | 65 ± 11 | **88 ± 9** | 86 ± 9 | — | 85 ± 8 | — | Dec 25, 2026 |
+| Qwen4 35B A3B, MLX oQ6e with MTP | 32 ± 8 | **88 ± 8** | — | 87 ± 9 | 80 ± 12 | — | Dec 24, 2026 |
+| Gemma 4 12B, GGUF QAT Q4_0 | 42 ± 9 | — | — | — | — | **67 ± 14** | Dec 24, 2026 |
+| Gemma 4 E4B, MLX 4-bit | 17 ± 8 | — | — | — | — | **38 ± 9** | Dec 24, 2026 |
+
+Twelve kinds of question, asked 3 times each with new numbers, at every thinking level a model has. Every kind is worth the same, and partly right answers earn part of the points. A model's best level is in bold. The ± is a rough 95% range, so treat levels whose ranges overlap as a tie. It's a draft, so the questions can still change. **Don't compare these with version 1 scores.** It's a different and harder test.
+
+How each level went. Time and tokens cover all the questions at that level. A reply cut off by the 16,384-token limit gets no points.
+
+| Model | Build | Thinking | Runtime | Score | Everyday work | Code | Reasoning | Tools and documents | Cut off | Tokens written | Time |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B | MLX 4-bit | Low | oMLX 0.8.7 | 85 ± 8 | 93% | 78% | 56% | 100% | 0 | 47,758 | 23 min |
+| Muse Glimmer 1.5 30B | MLX 4-bit | Medium | oMLX 0.8.7 | 95 ± 6 | 89% | 100% | 94% | 97% | 0 | 70,863 | 27 min |
+| Muse Glimmer 1.5 30B | MLX 4-bit | High | oMLX 0.8.7 | 95 ± 7 | 95% | 100% | 83% | 97% | 1 | 165,021 | 1 h 19 min |
+| Muse Glimmer 1.5 30B | MLX 4-bit | XHigh | oMLX 0.8.7 | 97 ± 7 | 98% | 100% | 83% | 100% | 1 | 195,989 | 1 h 21 min |
+| Qwen3.8 27B | GGUF Q5_K_M | Off | llama.cpp 1.1.1 | 65 ± 11 | 70% | 72% | 44% | 66% | 0 | 99,302 | 2 h 23 min |
+| Qwen3.8 27B | GGUF Q5_K_M | Low | llama.cpp 1.1.1 | 88 ± 9 | 98% | 83% | 67% | 95% | 3 | 161,680 | 4 h 28 min |
+| Qwen3.8 27B | GGUF Q5_K_M | Medium | llama.cpp 1.1.1 | 86 ± 9 | 97% | 100% | 33% | 93% | 2 | 172,245 | 3 h 57 min |
+| Qwen3.8 27B | GGUF Q5_K_M | XHigh | llama.cpp 1.1.1 | 85 ± 8 | 96% | 97% | 83% | 59% | 4 | 286,272 | 6 h 20 min |
+| Qwen4 35B A3B | MLX oQ6e with MTP | Off | oMLX 0.8.7 | 32 ± 8 | 30% | 28% | 10% | 54% | 1 | 37,504 | 8 min |
+| Qwen4 35B A3B | MLX oQ6e with MTP | Low | oMLX 0.8.7 | 88 ± 8 | 90% | 89% | 85% | 88% | 0 | 111,981 | 21 min |
+| Qwen4 35B A3B | MLX oQ6e with MTP | High | oMLX 0.8.7 | 87 ± 9 | 97% | 86% | 67% | 90% | 2 | 175,716 | 34 min |
+| Qwen4 35B A3B | MLX oQ6e with MTP | XHigh | oMLX 0.8.7 | 80 ± 12 | 95% | 64% | 83% | 76% | 1 | 196,664 | 37 min |
+| Gemma 4 12B | GGUF QAT Q4_0 | Off | llama.cpp 1.1.1 | 42 ± 9 | 49% | 33% | 47% | 36% | 1 | 77,537 | 43 min |
+| Gemma 4 12B | GGUF QAT Q4_0 | On | llama.cpp 1.1.1 | 67 ± 14 | 77% | 53% | 62% | 70% | 8 | 364,316 | 3 h 28 min |
+| Gemma 4 E4B | MLX 4-bit | Off | mlx_vlm 0.8.4 | 17 ± 8 | 23% | 6% | 19% | 17% | 0 | 79,045 | 26 min |
+| Gemma 4 E4B | MLX 4-bit | On | mlx_vlm 0.8.4 | 38 ± 9 | 45% | 28% | 32% | 41% | 0 | 187,076 | 1 h 01 min |
+
+Points earned on each kind of question:
+
+| Model | Build | Thinking | Adding up records | Changing plans | What's proven | Exact instructions | Reading code | Finding a bug | State machines | Counting | Logic | Using tools | Agent tasks | Long documents |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B | MLX 4-bit | Low | 100% | 100% | 100% | 73% | 100% | 100% | 33% | 78% | 33% | 100% | 100% | 100% |
+| Muse Glimmer 1.5 30B | MLX 4-bit | Medium | 83% | 100% | 100% | 73% | 100% | 100% | 100% | 89% | 100% | 100% | 90% | 100% |
+| Muse Glimmer 1.5 30B | MLX 4-bit | High | 100% | 100% | 100% | 80% | 100% | 100% | 100% | 67% | 100% | 100% | 90% | 100% |
+| Muse Glimmer 1.5 30B | MLX 4-bit | XHigh | 100% | 100% | 100% | 93% | 100% | 100% | 100% | 67% | 100% | 100% | 100% | 100% |
+| Qwen3.8 27B | GGUF Q5_K_M | Off | 100% | 87% | 67% | 27% | 75% | 42% | 100% | 22% | 67% | 100% | 90% | 8% |
+| Qwen3.8 27B | GGUF Q5_K_M | Low | 100% | 100% | 100% | 93% | 83% | 100% | 67% | 33% | 100% | 93% | 90% | 100% |
+| Qwen3.8 27B | GGUF Q5_K_M | Medium | 100% | 100% | 100% | 87% | 100% | 100% | 100% | 33% | 33% | 100% | 78% | 100% |
+| Qwen3.8 27B | GGUF Q5_K_M | XHigh | 83% | 100% | 100% | 100% | 92% | 100% | 100% | 67% | 100% | 87% | 90% | 0% |
+| Qwen4 35B A3B | MLX oQ6e with MTP | Off | 8% | 80% | 0% | 33% | 50% | 33% | 0% | 11% | 8% | 100% | 46% | 17% |
+| Qwen4 35B A3B | MLX oQ6e with MTP | Low | 83% | 100% | 89% | 87% | 67% | 100% | 100% | 78% | 92% | 73% | 90% | 100% |
+| Qwen4 35B A3B | MLX oQ6e with MTP | High | 100% | 100% | 100% | 87% | 92% | 100% | 67% | 33% | 100% | 87% | 100% | 83% |
+| Qwen4 35B A3B | MLX oQ6e with MTP | XHigh | 100% | 100% | 100% | 80% | 75% | 83% | 33% | 67% | 100% | 93% | 67% | 67% |
+| Gemma 4 12B | GGUF QAT Q4_0 | Off | 50% | 93% | 0% | 53% | 58% | 42% | 0% | 78% | 17% | 53% | 56% | 0% |
+| Gemma 4 12B | GGUF QAT Q4_0 | On | 8% | 100% | 100% | 100% | 58% | 67% | 33% | 67% | 58% | 100% | 52% | 58% |
+| Gemma 4 E4B | MLX 4-bit | Off | 0% | 53% | 0% | 40% | 8% | 8% | 0% | 22% | 17% | 7% | 44% | 0% |
+| Gemma 4 E4B | MLX 4-bit | On | 33% | 87% | 0% | 60% | 33% | 50% | 0% | 22% | 42% | 60% | 63% | 0% |
+
 ## Hearthbench score v1
 
 | Model | Score | Everyday work | Hard problems | Tools and agents | Challenge questions | Basics | Output tok/s | Full run | Tested |
@@ -45,9 +99,34 @@ Every part, with its weight:
 | Find a fact | 2 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 |
 | Same answer twice | 2 | 0/4 | 4/4 | 4/4 | 1/4 | 4/4 |
 
+## Before the score
+
+Published runs from before the score existed, one row per model, using the build with the most results. They used different tasks and settings, so they don't count towards either score. Everything is a percentage of what that model was asked. A dash means there's no full result.
+
+| Model | Build | Builds tried | Small tests | Everyday work | Hard problems | Challenge questions | Output tok/s | Weights | Last run |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Muse Glimmer 1.5 30B | MLX 4-bit | 1 | — | 100% | 93% | 94% | 18 | 20 GB | Dec 19, 2026 |
+| NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 1 | — | 96% | 80% | 83% | 49 | 50 GB | Dec 19, 2026 |
+| Qwen3.8 27B | GGUF Q5_K_M | 8 | 99% | 95% | — | 73% | 12 | 21 GB | Dec 19, 2026 |
+| Qwen4 35B A3B | MLX oQ6e with MTP | 2 | 96% | 98% | 73% | 78% | 71 | 49 GB | Dec 19, 2026 |
+| Qwen3.6 35B A3B | GGUF UD-Q4_K_M | 4 | 96% | — | — | — | 68 | 22 GB | Dec 4, 2026 |
+| Gemma 4 12B | GGUF QAT Q4_0 | 1 | — | — | — | — | 32 | 7 GB | Nov 13, 2026 |
+| Gemma 4 E4B | MLX 4-bit | 1 | — | — | — | — | 51 | 7 GB | Nov 13, 2026 |
+| Muse Glimmer 30B | GGUF Q4_K_M | 2 | — | — | — | — | 16 | 17 GB | Nov 13, 2026 |
+| Gemma 4 26B A4B | GGUF QAT UD-Q4_K_XL | 4 | — | — | — | — | 75 | 14 GB | Jun 13, 2026 |
+| Gemma 4 31B | MLX 4-bit | 3 | — | — | — | — | 9 | 18 GB | Jun 13, 2026 |
+| Qwen3.5 27B | MLX 4-bit | 1 | — | — | — | — | 15 | 16 GB | Jun 13, 2026 |
+| Qwen3.5 35B A3B | MLX 4-bit | 2 | — | — | — | — | 99 | 20 GB | Jun 13, 2026 |
+| Gemma 4 31B base | MLX 4-bit | 1 | — | — | — | — | 14 | 18 GB | May 8, 2026 |
+| Granite 4.0 H Tiny | MLX 4-bit | 3 | — | — | — | — | 102 | 4 GB | May 8, 2026 |
+| Qwen3.6 27B | GGUF Q4_K_M | 2 | — | — | — | — | 15 * | 16 GB | May 8, 2026 |
+
+- **Small tests** averages eight short sets, such as tool calls, reasoning and finding a fact. It needs at least six of them.
+- **Output tok/s** is the latest speed through a server. A star marks a speed measured on the engine alone.
+
 ## Recent models
 
-These runs came before the score, so none of them count towards it.
+The December runs from that list, in more detail.
 
 | Model | Everyday work | Hard problems | Challenge questions | Output tok/s | First answer | Weights | Tested |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -306,11 +385,11 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Gemma 4 31B | GGUF Q6_K | 25.2 GB | [unsloth](https://huggingface.co/unsloth/gemma-4-31b-it-GGUF) | May 6, 2026 | May 6, 2026 |
 | Gemma 4 31B | MLX 4-bit | 18.4 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-31B-it-MLX-4bit) | Jun 5, 2026 | Jun 13, 2026 |
 | Gemma 4 31B base | MLX 4-bit | 18.4 GB | [mlx-community](https://huggingface.co/mlx-community/gemma-4-31b-4bit) | May 6, 2026 | May 8, 2026 |
-| Gemma 4 E4B | MLX 4-bit | 6.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-E4B-it-MLX-4bit) | Jun 5, 2026 | Dec 23, 2026 |
+| Gemma 4 E4B | MLX 4-bit | 6.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/gemma-4-E4B-it-MLX-4bit) | Jun 5, 2026 | Dec 24, 2026 |
 | Granite 4.0 H Tiny | GGUF Q4_K_M | 4.2 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | Apr 27, 2026 | May 8, 2026 |
 | Granite 4.0 H Tiny | GGUF Q6_K | 5.7 GB | [ibm-granite](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF) | May 6, 2026 | May 6, 2026 |
 | Granite 4.0 H Tiny | MLX 4-bit | 3.9 GB | [mlx-community](https://huggingface.co/mlx-community/granite-4.0-h-tiny-4bit) | May 6, 2026 | May 8, 2026 |
-| Muse Glimmer 1.5 30B | MLX 4-bit | 19.5 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit) | Dec 19, 2026 | Dec 24, 2026 |
+| Muse Glimmer 1.5 30B | MLX 4-bit | 19.5 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit) | Dec 19, 2026 | Dec 25, 2026 |
 | Muse Glimmer 30B | GGUF Q4_K_M | 16.8 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Muse-Glimmer-30B-GGUF) | Sep 13, 2026 | Nov 13, 2026 |
 | Muse Glimmer 30B | MLX 4-bit | 19.4 GB | [mlx-community](https://huggingface.co/mlx-community/Muse-Glimmer-30B-4bit) | Aug 13, 2026 | Aug 13, 2026 |
 | NemoChonk Nano 95B A7B Preview | MLX oQ3e with MTP | 50.0 GB | [mlx-community](https://huggingface.co/mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ3e-mtp) | Dec 18, 2026 | Dec 19, 2026 |
@@ -324,7 +403,7 @@ About 1,000 generated tokens, one request at a time, Apr 23, 2026 to Dec 4, 2026
 | Qwen3.6 35B A3B | GGUF UD-Q6_K | 29.3 GB | [unsloth](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) | Apr 27, 2026 | May 7, 2026 |
 | Qwen3.6 35B A3B | MLX 4-bit | 20.4 GB | [mlx-community](https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit) | Aug 13, 2026 | Aug 13, 2026 |
 | Qwen3.8 27B | GGUF Q4_K_M | 17.4 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF), [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-GGUF) | Sep 13, 2026 | Sep 19, 2026 |
-| Qwen3.8 27B | GGUF Q5_K_M | 20.9 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF) | Sep 19, 2026 | Dec 24, 2026 |
+| Qwen3.8 27B | GGUF Q5_K_M | 20.9 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF) | Sep 19, 2026 | Dec 25, 2026 |
 | Qwen3.8 27B | GGUF Q6_K | 23.9 GB | [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF) | Sep 19, 2026 | Sep 19, 2026 |
 | Qwen3.8 27B | MLX 4-bit | 16.1 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-MLX-4bit) | Sep 5, 2026 | Sep 19, 2026 |
 | Qwen3.8 27B | MLX 5-bit | 19.4 GB | [lmstudio-community](https://huggingface.co/lmstudio-community/Qwen3.8-27B-MLX-5bit) | Sep 19, 2026 | Sep 19, 2026 |

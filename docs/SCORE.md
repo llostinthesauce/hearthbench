@@ -4,7 +4,7 @@ One number out of 100 for how well a model does the work in this repo, on your o
 
 **100 means full marks on a fixed set of 174 tasks.** It isn't scaled to a cloud model, so a score won't move because someone released something new. Speed is measured in the same run and shown beside the score, never inside it.
 
-This is version 1.
+This page is about version 1, which is final. [Version 2](#version-2-draft) is a shorter draft that tests every thinking level.
 
 ## Run it
 
@@ -80,3 +80,24 @@ Some of these questions are public, and all the answers are in this repo. A futu
 A version is frozen. Its tasks, prompts, seeds, weights, limits and grading are fixed, and a hash of the tasks is stored in [`scripts/hearth_score.py`](../scripts/hearth_score.py). `llm bench score` won't start if the tasks don't match it, and the results page only shows runs that do. A test fails when the grading code changes, so the change either gets checked or becomes a new version.
 
 Anything that could move a score means a new version, and versions are never ranked together. Runs from before the score existed don't get one, because they used different tasks and limits.
+
+## Version 2 (draft)
+
+Version 1 takes hours on a slow model and only tests the highest thinking level. Version 2 asks fewer, harder questions, and asks them again at every level a model has.
+
+- **Twelve kinds of question,** in four groups: everyday work, code, reasoning, and tools and documents. Every kind is worth the same.
+- **Three rounds.** Each round asks one of every kind with new numbers, so that's 36 questions at each thinking level. Every model gets the same ones.
+- **Partly right answers earn part of the points.** Breaking a rule in an agent task earns none.
+- **Each reply gets 16,384 tokens,** thinking included. A reply that hits the limit earns nothing.
+- **Thinking levels come from the model's card,** and a run checks that the server passes them on before it asks anything.
+
+```bash
+llm bench score --model gemma4e4b --draft                 # every level, three rounds
+llm bench score --model gemma4e4b --draft --rounds 1      # a first look
+llm bench score --model gemma4e4b --draft --minutes 60    # stop after an hour and resume later
+.venv/bin/python scripts/score_page.py                    # rebuild the interactive page and its picture
+```
+
+It's a draft, so its questions and rules can still change, and scores would change with them. One rule already has: an agent task asks for a single try at an outdated edit, and a try that came late used to cost the whole task. The results page grades stored answers again under the current rule.
+
+It's a different and harder test than version 1, so the two scores can't be compared.

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts import results_log as log
-from scripts import score_card
+from scripts import score_card, score_page, short_score
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTED = "Fixture-9B-Q4_K_M.gguf"
@@ -102,7 +102,7 @@ def test_an_unlisted_model_never_reaches_the_page_from_any_kind_of_run(tmp_path,
     every_shape(runs, OTHER, "good")
     every_shape(runs, UNLISTED, "bad")
     store = log.Store(runs, catalog)
-    page = log.render(store) + log.readme_block(store)
+    page = "\n".join([log.render(store), *log.readme_blocks(store).values()])
     assert "Pinecone" not in page and "someone/" not in page
     assert log.page_problems(page, catalog) == []
     # The same shapes were read for the listed build, so the test isn't passing on empty input.
@@ -156,7 +156,7 @@ def test_nothing_is_written_when_the_page_check_fails(tmp_path, catalog, monkeyp
     every_shape(tmp_path / "runs", OTHER, "good")
     page, readme = tmp_path / "RESULTS.md", tmp_path / "README.md"
     page.write_text("old page")
-    readme.write_text(f"a\n{log.START}\n{log.END}\nb\n")
+    readme.write_text("a\n" + "\n".join(mark.format(name) for name in log.README_TABLES for mark in log.MARKS) + "\nb\n")
     before = readme.read_text()
     monkeypatch.setattr(log, "PAGE", page)
     monkeypatch.setattr(log, "README", readme)
@@ -200,23 +200,22 @@ def test_the_full_local_page_is_refused_where_git_would_publish_it(tmp_path):
 # -- the committed copy ------------------------------------------------------
 
 
-def committed_block():
+def committed_blocks():
     text = (ROOT / "README.md").read_text()
-    return text[text.index(log.START): text.index(log.END)]
+    return [text[text.index(log.MARKS[0].format(name)) + len(log.MARKS[0].format(name)): text.index(log.MARKS[1].format(name))]
+            for name in log.README_TABLES]
 
 
 def test_the_committed_page_and_readme_only_name_listed_builds():
     catalog = log.Catalog()
     assert log.page_problems((ROOT / "docs" / "RESULTS.md").read_text(), catalog) == []
-    assert log.page_problems(committed_block(), catalog) == []
+    assert all(log.page_problems(block, catalog) == [] for block in committed_blocks())
     assert log.claimed_locally(catalog) == []
 
 
 def test_the_readme_tables_are_the_ones_on_the_results_page():
-    readme, page = log.README.read_text(), log.PAGE.read_text()
-    block = readme[readme.index(log.START) + len(log.START): readme.index(log.END)]
-    tables = [part for part in block.strip().split("\n\n") if part.startswith("|")]
-    assert tables and all(table in page for table in tables)
+    page, tables = log.PAGE.read_text(), [block.strip() for block in committed_blocks()]
+    assert len(tables) == 3 and all(table.startswith("| Model |") and table in page for table in tables)
 
 
 # -- counting ----------------------------------------------------------------
@@ -323,7 +322,7 @@ def test_a_finished_score_leads_the_page_and_the_readme(tmp_path, catalog):
     score_run(tmp_path, "score_20260701", OTHER)
     managed(tmp_path, "work-20260601", "llamacpp/" + LISTED, work_rows())
     store = log.Store(tmp_path, catalog)
-    page, block = log.render(store), log.readme_block(store)
+    page, block = log.render(store), log.readme_blocks(store)["v1"]
     row = "| Fixture 20B, MLX 4-bit | **100 ± "
     assert row in page and row in block and "1 h 27 min" in block
     assert page.index("## Hearthbench score v1") < page.index("## Recent models")
@@ -369,6 +368,76 @@ def test_the_scorecard_shows_listed_models_and_marks_the_best(tmp_path, catalog)
     assert page.index("Fixture 20B") < page.index("Fixture 9B") and "Pinecone" not in page
     assert page.count('class="cell best"') == len(log.hearth_score.GROUPS)
     assert ">11</span>" in page and "last tested Jul 2, 2026" in page
+
+
+# -- version 2 and the runs before the score ---------------------------------
+
+
+def short_run(root, folder, model, levels=("off", "on"), rounds=3, share=lambda level, kind, number: 1.0, **changes):
+    path = root / folder
+    path.mkdir(parents=True)
+    rows = [dict(level=level, kind=kind, round=number, id=f"{kind}_{number}", status="ok", checks={"secret_check": True},
+                 credit=share(level, kind, number), answer="SECRET ANSWER", detail="", finish="stop", seconds=60.0,
+                 generated=100, prompt_tokens=10, thinking_chars=0 if level == "off" else 50, kept_thinking=False,
+                 turns=[{"tools": [{"name": "SECRET TOOL", "arguments": {}}]}], model=model, at="2026-07-01T10:00:00")
+            for number in range(rounds) for level in levels for kind in short_score.KINDS]
+    (path / "run-1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (path / "manifest.json").write_text(json.dumps({**dict(
+        suite="short-draft", model="mlx/" + model, runtime="mlx_vlm 1.0", fingerprint="f", rounds=3, levels=list(levels),
+        sessions=[dict(started="2026-07-01T09:00:00")]), **changes}))
+
+
+def test_version_2_shows_every_level_and_marks_the_best(tmp_path, catalog):
+    short_run(tmp_path, "v2-20260701", OTHER, share=lambda level, kind, number: 0.25 if level == "off" else 1.0)
+    short_run(tmp_path, "v2-20260702", "Pinecone-20B-4bit")
+    store = log.Store(tmp_path, catalog)
+    row = next(line for line in log.short_glance(store) if "Fixture 20B" in line)
+    assert "| 25 ± " in row and "| **100 ± " in row
+    page = log.render(store)
+    assert "Pinecone" not in page and page.index("score v2 (draft)") < page.index("## Hearthbench score v1")
+    assert log.page_problems(page, catalog) == []
+
+
+def test_an_unfinished_version_2_run_says_how_far_it_got(tmp_path, catalog):
+    short_run(tmp_path, "v2-20260701", OTHER, rounds=1)
+    glance = "\n".join(log.short_glance(log.Store(tmp_path, catalog)))
+    assert "100 so far, 1 of 3 rounds" in glance and "**" not in glance
+
+
+def test_the_interactive_page_carries_numbers_and_nothing_else(tmp_path, catalog):
+    short_run(tmp_path, "v2-20260701", OTHER)
+    short_run(tmp_path, "v2-20260702", "Pinecone-20B-4bit")
+    runs = log.short_runs(log.Store(tmp_path, catalog))
+    page = score_page.page(runs)
+    assert "Fixture 20B" in page and not re.search(r"SECRET|secret_check|Pinecone|run-1", page)
+    assert not [problem for problem in log.page_problems(page, catalog) if problem.startswith("local detail")]
+    (model,) = score_page.numbers(runs)["models"]
+    assert model["levels"][0]["questions"]["logic"] == [[1.0, 60, 100, 0, 0]] * 3
+    assert 'class="still"' in score_page.page(runs, still=True)
+    assert "/*DATA*/" not in page and all(level["slow"] == 0 for level in model["levels"])
+    assert set(score_page.ABOUT) == set(short_score.KINDS)
+
+
+def test_a_time_known_to_be_too_long_is_starred(tmp_path, catalog, monkeypatch):
+    short_run(tmp_path, "v2-20260701", OTHER)
+    runs = log.short_runs(log.Store(tmp_path, catalog))
+    monkeypatch.setattr(score_page, "SLOW", {runs[0]["build"].file: "on"})
+    assert [level["slow"] for level in score_page.numbers(runs)["models"][0]["levels"]] == [0, 1]
+
+
+def test_the_committed_interactive_page_only_names_listed_builds():
+    data = json.loads(re.search(r"const DATA = (.*);\n", (ROOT / "docs" / "index.html").read_text()).group(1))
+    listed = {(build.model, build.build) for build in log.Catalog().builds}
+    assert data["models"] and {(model["name"], model["build"]) for model in data["models"]} <= listed
+
+
+def test_the_history_has_one_row_per_model_in_the_same_units(tmp_path, catalog):
+    every_shape(tmp_path / "runs", OTHER, "good")
+    managed(tmp_path / "runs", "work-20260801", "llamacpp/" + LISTED, work_rows(0.5))
+    lines = log.history(log.Store(tmp_path / "runs", catalog))
+    assert len(lines) == 4 and "| Fixture 9B | GGUF Q4_K_M | 1 | — | 50% |" in lines[2]
+    # One easy suite isn't an average, and a count of right answers becomes a percentage.
+    assert "| Fixture 20B | MLX 4-bit | 1 | — | 100% | 100% |" in lines[3]
 
 
 def test_the_guide_lists_the_real_weights():

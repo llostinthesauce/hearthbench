@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hearthbench version 2</title>
+<meta name="description" content="Local models asked the same questions at every thinking level, scored out of 100.">
+<style>
+:root { --bg: #27343b; --lift: #31414a; --line: #41525b; --dim: #71848d; --text: #f4f6f6; --quiet: #b9c5ca; --pop: #f28a30; --shadow: rgb(0 0 0 / .4);
+        --off: #71848d; --low: #8f4526; --medium: #c0622a; --high: #f28a30; --xhigh: #ffc58a; --on: #f28a30; --deep: #e27a1f; --flame: #4a9ad8; color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); }
+body { max-width: 1160px; margin: 0 auto; padding: 48px 40px 60px; background: var(--bg); color: var(--text);
+       font: 500 17px/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+h1 { font-size: 44px; font-weight: 700; line-height: 1.08; letter-spacing: -0.014em; }
+h2 { font-size: 27px; font-weight: 700; line-height: 1.2; letter-spacing: -0.008em; }
+p { max-width: 72ch; }
+a { color: inherit; text-decoration-color: var(--pop); text-underline-offset: 3px; }
+.intro { color: var(--quiet); font-size: 19px; margin-top: 12px; }
+.sub { color: var(--quiet); margin-top: 4px; }
+section { margin-top: 60px; }
+:focus-visible { outline: 3px solid var(--flame); outline-offset: 2px; border-radius: 4px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg { display: block; }
+
+.switch { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.switch button { border: 1px solid var(--line); border-radius: 99px; padding: 5px 15px; font-size: 16px; color: var(--quiet); }
+.switch button:hover { color: var(--text); border-color: var(--dim); }
+.switch button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+
+/* A bar for every thinking level */
+.chart { --tall: 372px; display: flex; flex-wrap: wrap; margin-top: 22px; row-gap: 34px; }
+.team { flex: calc(var(--n) + .7) 1 calc(var(--n) * 54px + 30px); min-width: 0; }
+.plot { display: flex; align-items: flex-end; justify-content: center; gap: 6px; height: var(--tall); padding: 0 14px;
+        border-bottom: 2px solid var(--dim); background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 25%; }
+.bar { position: relative; flex: 0 1 62px; height: 100%; }
+.bar i { position: absolute; inset: auto 0 0; border-radius: 5px 5px 0 0; background: var(--fill); }
+.bar.part i { background: repeating-linear-gradient(-45deg, var(--fill) 0 7px, color-mix(in srgb, var(--fill) 55%, var(--bg)) 7px 12px); }
+.bar:hover i, .bar.picked i { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--flame); }
+.bar b { position: absolute; left: 0; right: 0; bottom: 7px; text-align: center; font-size: 25px; font-weight: 700; line-height: 1; color: var(--ink); letter-spacing: -0.02em; }
+.bar.part b { bottom: 4px; left: 3px; right: 3px; padding: 3px 0; border-radius: 4px; background: var(--fill); }
+.bar u { position: absolute; left: calc(50% - 1px); width: 2px; background: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 65%, transparent); }
+.bar u::before, .bar u::after { content: ""; position: absolute; left: -5px; width: 12px; height: 2px; background: var(--text); }
+.bar u::before { top: 0; } .bar u::after { bottom: 0; }
+.short .bar b { color: var(--text); font-size: 15px; font-weight: 600; letter-spacing: 0; white-space: nowrap; margin: 0 -8px; }
+.short .chart { --tall: 128px; }
+.short .plot { background: none; }
+.short .bar.part b { padding: 0; background: none; left: 0; right: 0; }
+.ticks { display: flex; justify-content: center; gap: 6px; padding: 7px 14px 0; }
+.ticks span { flex: 0 1 62px; text-align: center; font-size: 16px; color: var(--quiet); white-space: nowrap; }
+.who { text-align: center; padding: 5px 3px 0; line-height: 1.25; }
+.who b { display: block; font-size: 18px; font-weight: 700; }
+.who small { font-size: 14.5px; color: var(--quiet); }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 36px; }
+.head h2 { font-size: 23px; }
+.head span { color: var(--quiet); }
+
+.tile { display: flex; align-items: center; justify-content: center; height: 100%; min-height: 28px; border-radius: 4px; font-size: 14.5px; font-weight: 700; }
+#tip { position: fixed; z-index: 9; pointer-events: none; background: var(--bg); border: 1px solid var(--dim); border-radius: 10px; padding: 12px 15px;
+       font-size: 15px; line-height: 1.4; max-width: min(400px, calc(100vw - 20px)); opacity: 0; box-shadow: 0 8px 26px var(--shadow); }
+#tip.show { opacity: 1; }
+#tip b { display: block; font-size: 16px; }
+#tip p { color: var(--quiet); }
+#tip table { margin-top: 7px; border-collapse: collapse; }
+#tip td { padding: 1px 14px 1px 0; white-space: nowrap; }
+#tip td:first-child { color: var(--quiet); }
+
+#curve { margin-top: 14px; }
+#curve svg { width: 100%; height: auto; overflow: visible; }
+#curve text { font-size: 15px; fill: var(--quiet); }
+
+.versus { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; max-width: 800px; }
+.versus label { display: block; color: var(--quiet); font-size: 15px; }
+.versus label i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 7px; }
+select { font: inherit; width: 100%; margin-top: 5px; padding: 8px 10px; color: var(--text); background: var(--lift); border: 1px solid var(--line); border-radius: 8px; }
+.verdict { font-size: 21px; line-height: 1.4; margin: 22px 0 16px; text-wrap: pretty; }
+.verdict b { font-weight: 700; }
+.verdict span { display: block; color: var(--quiet); font-size: 17px; margin-top: 4px; }
+.duel { display: grid; grid-template-columns: 180px 1fr 130px; align-items: center; max-width: 900px; }
+.duel > * { border-top: 1px solid var(--line); height: 36px; display: flex; align-items: center; }
+.duel .far { color: var(--quiet); font-size: 15px; justify-content: flex-end; }
+.duel .name { font-size: 16.5px; }
+.duel > :nth-child(-n+3) { border: 0; height: 24px; }
+.duel .axis { justify-content: space-between; color: var(--quiet); font-size: 15px; }
+.duel svg { width: 100%; height: 36px; overflow: visible; }
+
+details { margin-top: 60px; border-top: 1px solid var(--line); padding-top: 18px; }
+summary { cursor: pointer; font-size: 19px; font-weight: 700; }
+.scroll { overflow-x: auto; margin: 14px 0 0; }
+.all { border-collapse: separate; border-spacing: 3px; min-width: 1040px; width: 100%; font-size: 14px; }
+.all th { font-weight: 600; font-size: 13px; line-height: 1.15; color: var(--quiet); vertical-align: bottom; padding: 0 2px 5px; }
+.all :is(th, td):first-child { text-align: left; white-space: nowrap; padding-right: 10px; }
+.all td { text-align: center; white-space: nowrap; }
+footer { margin-top: 40px; color: var(--quiet); font-size: 16px; }
+footer p + p { margin-top: 9px; }
+.strip { display: none; }
+
+.still { width: 1000px; max-width: none; padding: 38px 40px 28px; }
+.still .live { display: none; }
+.still .chart { flex-wrap: nowrap; }
+.still .who b { font-size: 17px; }
+.still .plot, .still .ticks { padding-left: 9px; padding-right: 9px; gap: 5px; }
+.still .strip { display: flex; justify-content: space-between; gap: 30px; margin-top: 26px; padding-top: 15px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 16px; line-height: 1.35; }
+.still .strip span:last-child { text-align: right; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  body:not(.still) { padding: 28px 16px 40px; }
+  body:not(.still) h1 { font-size: 34px; }
+  body:not(.still) .chart { --tall: 300px; }
+  body:not(.still) .short .chart { --tall: 110px; }
+  .team { flex-basis: 100%; }
+  .versus { grid-template-columns: 1fr; }
+  .duel { grid-template-columns: 124px 1fr 78px; }
+  .duel .name { font-size: 15px; } .duel .far { font-size: 13.5px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Hearthbench version 2</h1>
+  <p class="intro" id="intro"></p>
+</header>
+
+<div id="bars">
+  <div class="head"><h2 id="subject">Score out of 100</h2><span>Higher is better. The lines show the rough range.</span></div>
+  <div class="switch live" id="topic" role="group" aria-label="Questions to show"></div>
+  <div class="chart" id="scores"></div>
+  <div class="head"><h2 id="costname"></h2><span>Lower is better.</span></div>
+  <div class="switch live" id="spend" role="group" aria-label="What to measure"></div>
+  <div class="short"><div class="chart" id="costs"></div></div>
+</div>
+
+<div class="strip"><span id="range"></span><span id="stamp"></span></div>
+
+<section class="live">
+  <h2>Compare any two</h2>
+  <p class="sub">Click a bar above to put it here, or pick from the lists.</p>
+  <div class="versus">
+    <label><i style="background: var(--deep)"></i>First<select id="left"></select></label>
+    <label><i style="background: var(--flame)"></i>Second<select id="right"></select></label>
+  </div>
+  <p class="verdict" id="verdict" aria-live="polite"></p>
+  <div class="duel" id="duel"></div>
+</section>
+
+<section class="live">
+  <h2>Is more thinking worth the wait?</h2>
+  <p class="sub">Each dot is one thinking level. Up is better, right is slower.</p>
+  <div class="switch" id="chips" role="group" aria-label="Model to highlight"></div>
+  <div id="curve"></div>
+</section>
+
+<details class="live">
+  <summary>Every number in one table</summary>
+  <div class="scroll"><table class="all" id="all"></table></div>
+</details>
+
+<footer class="live">
+  <p id="notes"></p>
+  <p id="extra"></p>
+  <p>Version 2 is a draft, so its questions can still change. It's a different and harder test than version 1, so don't compare the two scores.
+     <a href="https://github.com/llostinthesauce/hearthbench/blob/main/docs/RESULTS.md">Every result</a> and
+     <a href="https://github.com/llostinthesauce/hearthbench">the code</a> are on GitHub.</p>
+</footer>
+<div id="tip" role="status"></div>
+
+<script>
+const DATA = {"models":[{"name":"Muse Glimmer 1.5 30B","short":"Muse 1.5 30B","build":"MLX 4-bit","levels":[{"name":"Low","slow":0,"score":84.81,"margin":8.0,"rounds":3,"asked":36,"seconds":1398,"tokens":47758,"cut":0,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.7333,"trace":1.0,"bug":1.0,"machine":0.3333,"counting":0.7778,"logic":0.3333,"tools":1.0,"agent":1.0,"document":1.0},"questions":{"records":[[1.0,38,1151,3139,0],[1.0,25,1085,3047,0],[1.0,17,1040,2746,0]],"changes":[[1.0,18,531,1601,0],[1.0,12,597,1844,0],[1.0,10,553,1634,0]],"evidence":[[1.0,44,1027,3176,0],[1.0,35,1109,3368,0],[1.0,36,1439,4404,0]],"instructions":[[0.8,30,961,3421,0],[0.6,15,638,2141,0],[0.8,19,783,2733,0]],"trace":[[1.0,41,1372,3226,0],[1.0,10,525,1093,0],[1.0,19,1093,2445,0]],"bug":[[1.0,14,798,1805,0],[1.0,41,1751,3807,0],[1.0,11,608,1511,0]],"machine":[[1.0,104,2741,7906,0],[0.0,73,1941,5298,0],[0.0,44,1926,5098,0]],"counting":[[1.0,39,1073,3821,0],[0.667,52,1457,4871,0],[0.667,65,3231,6910,0]],"logic":[[0.75,62,2417,6105,0],[0.25,122,3759,10222,0],[0.0,52,2135,5261,0]],"tools":[[1.0,38,1578,1175,0],[1.0,42,1470,1181,0],[1.0,43,2032,1129,0]],"agent":[[1.0,29,1180,358,0],[1.0,42,1422,966,0],[1.0,20,930,175,0]],"document":[[1.0,41,464,1203,0],[1.0,53,516,1389,0],[1.0,41,425,1149,0]]}},{"name":"Medium","slow":0,"score":94.67,"margin":5.81,"rounds":3,"asked":36,"seconds":1631,"tokens":70863,"cut":0,"kinds":{"records":0.8333,"changes":1.0,"evidence":1.0,"instructions":0.7333,"trace":1.0,"bug":1.0,"machine":1.0,"counting":0.8889,"logic":1.0,"tools":1.0,"agent":0.9048,"document":1.0},"questions":{"records":[[0.5,32,2010,5584,0],[1.0,42,2146,5823,0],[1.0,28,1875,5060,0]],"changes":[[1.0,16,821,2849,0],[1.0,19,1094,3651,0],[1.0,20,1174,3973,0]],"evidence":[[1.0,79,2783,9565,0],[1.0,48,1754,5439,0],[1.0,41,1766,5250,0]],"instructions":[[0.8,29,1470,5041,0],[0.8,20,827,3007,0],[0.6,28,1271,4555,0]],"trace":[[1.0,41,2309,5449,0],[1.0,24,1209,3043,0],[1.0,24,1472,3360,0]],"bug":[[1.0,23,1419,3656,0],[1.0,42,2424,5977,0],[1.0,23,1419,3531,0]],"machine":[[1.0,58,2555,6694,0],[1.0,56,2393,5699,0],[1.0,43,2089,5264,0]],"counting":[[1.0,68,2219,8828,0],[1.0,65,2224,7773,0],[0.667,132,7788,16494,0]],"logic":[[1.0,62,2652,7021,0],[1.0,111,3812,10208,0],[1.0,58,2769,7119,0]],"tools":[[1.0,45,1951,2077,0],[1.0,43,1721,1894,0],[1.0,51,2356,2470,0]],"agent":[[0.714,48,2014,1757,0],[1.0,49,1839,2581,0],[1.0,22,1084,776,0]],"document":[[1.0,45,710,2223,0],[1.0,51,757,2387,0],[1.0,42,687,2183,0]]}},{"name":"High","slow":0,"score":94.76,"margin":7.08,"rounds":3,"asked":36,"seconds":4753,"tokens":165021,"cut":1,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.8,"trace":1.0,"bug":1.0,"machine":1.0,"counting":0.6667,"logic":1.0,"tools":1.0,"agent":0.9048,"document":1.0},"questions":{"records":[[1.0,100,4907,14331,0],[1.0,113,5252,15432,0],[1.0,106,5154,15392,0]],"changes":[[1.0,73,3133,11872,0],[1.0,54,2267,8483,0],[1.0,69,3038,11772,0]],"evidence":[[1.0,408,10274,38674,0],[1.0,231,7129,26308,0],[1.0,135,5245,18247,0]],"instructions":[[0.8,116,3458,13360,0],[0.8,33,1615,5565,0],[0.8,48,2398,8691,0]],"trace":[[1.0,134,5252,12902,0],[1.0,40,1811,5221,0],[1.0,50,3047,7354,0]],"bug":[[1.0,99,3550,9739,0],[1.0,106,5219,13228,0],[1.0,42,2750,7379,0]],"machine":[[1.0,193,5221,15598,0],[1.0,223,7804,22214,0],[1.0,99,4408,12212,0]],"counting":[[1.0,346,7123,26724,0],[1.0,156,4848,18031,0],[0.0,349,16384,38561,1]],"logic":[[1.0,247,7411,19703,0],[1.0,241,8249,23627,0],[1.0,150,7072,21158,0]],"tools":[[1.0,101,2560,3623,0],[1.0,80,2819,4403,0],[1.0,60,2748,3591,0]],"agent":[[0.714,94,2337,2454,0],[1.0,51,1640,2294,0],[1.0,23,1192,1359,0]],"document":[[1.0,120,2283,8115,0],[1.0,189,3347,13916,0],[1.0,75,2076,7668,0]]}},{"name":"XHigh","slow":0,"score":96.67,"margin":7.0,"rounds":3,"asked":36,"seconds":4884,"tokens":195989,"cut":1,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.9333,"trace":1.0,"bug":1.0,"machine":1.0,"counting":0.6667,"logic":1.0,"tools":1.0,"agent":1.0,"document":1.0},"questions":{"records":[[1.0,187,5941,18371,0],[1.0,144,6196,18682,0],[1.0,131,6868,20522,0]],"changes":[[1.0,54,2585,9665,0],[1.0,55,2711,9563,0],[1.0,143,5503,22141,0]],"evidence":[[1.0,345,11977,44670,0],[1.0,499,14120,55248,0],[1.0,163,6178,21784,0]],"instructions":[[1.0,84,3812,12801,0],[0.8,50,2185,7918,0],[1.0,61,3285,11516,0]],"trace":[[1.0,93,5045,12142,0],[1.0,51,2236,6418,0],[1.0,60,3509,8562,0]],"bug":[[1.0,67,3846,10545,0],[1.0,102,5253,12897,0],[1.0,38,2425,6366,0]],"machine":[[1.0,134,5051,15298,0],[1.0,184,7340,21671,0],[1.0,133,5467,15442,0]],"counting":[[1.0,199,6219,23536,0],[1.0,166,6230,22970,0],[0.0,323,16384,39964,1]],"logic":[[1.0,237,9787,25675,0],[1.0,214,9343,26330,0],[1.0,130,6122,17607,0]],"tools":[[1.0,82,2901,4544,0],[1.0,63,2858,4703,0],[1.0,75,3208,4852,0]],"agent":[[1.0,62,2242,2605,0],[1.0,42,1788,3379,0],[1.0,26,1274,1607,0]],"document":[[1.0,207,5682,28497,0],[1.0,102,3405,13836,0],[1.0,179,7013,35344,0]]}}]},{"name":"Qwen3.8 27B","short":"Qwen3.8 27B","build":"GGUF Q5_K_M","levels":[{"name":"Off","slow":0,"score":65.36,"margin":10.76,"rounds":3,"asked":36,"seconds":8571,"tokens":99302,"cut":0,"kinds":{"records":1.0,"changes":0.8667,"evidence":0.6667,"instructions":0.2667,"trace":0.75,"bug":0.4167,"machine":1.0,"counting":0.2222,"logic":0.6667,"tools":1.0,"agent":0.9048,"document":0.0833},"questions":{"records":[[1.0,314,3988,0,0],[1.0,294,3666,0,0],[1.0,250,3270,0,0]],"changes":[[0.8,6,52,0,0],[1.0,8,52,0,0],[0.8,6,52,0,0]],"evidence":[[1.0,449,5621,0,0],[0.0,7,63,0,0],[1.0,280,3642,0,0]],"instructions":[[0.4,3,26,0,0],[0.2,5,49,0,0],[0.2,4,46,0,0]],"trace":[[1.0,474,5898,0,0],[1.0,272,3474,0,0],[0.25,6,65,0,0]],"bug":[[0.25,6,65,0,0],[0.75,481,6088,0,0],[0.25,6,65,0,0]],"machine":[[1.0,797,8430,0,0],[1.0,913,11369,0,0],[1.0,745,9697,0,0]],"counting":[[0.0,4,39,0,0],[0.667,577,7313,0,0],[0.0,3,39,0,0]],"logic":[[0.0,695,5474,0,0],[1.0,532,6640,0,0],[1.0,518,6749,0,0]],"tools":[[1.0,206,1425,0,0],[1.0,126,1517,0,0],[1.0,158,1984,0,0]],"agent":[[0.714,98,602,0,0],[1.0,105,1142,0,0],[1.0,50,578,0,0]],"document":[[0.25,83,41,0,0],[0.0,48,41,0,0],[0.0,44,40,0,0]]}},{"name":"Low","slow":1,"score":88.37,"margin":9.3,"rounds":3,"asked":36,"seconds":16082,"tokens":161680,"cut":3,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.9333,"trace":0.8333,"bug":1.0,"machine":0.6667,"counting":0.3333,"logic":1.0,"tools":0.9333,"agent":0.9048,"document":1.0},"questions":{"records":[[1.0,696,3988,7545,0],[1.0,342,4335,8103,0],[1.0,319,4198,8358,0]],"changes":[[1.0,183,1058,3044,0],[1.0,77,978,2647,0],[1.0,83,1100,3034,0]],"evidence":[[1.0,356,3695,10420,0],[1.0,276,3443,8316,0],[1.0,304,3943,9960,0]],"instructions":[[1.0,315,2321,6524,0],[0.8,134,1730,4500,0],[1.0,180,2403,5813,0]],"trace":[[0.5,938,5081,9966,0],[1.0,146,1881,3401,0],[1.0,240,3206,5117,0]],"bug":[[1.0,445,2279,3989,0],[1.0,576,7320,12827,0],[1.0,139,1835,4060,0]],"machine":[[1.0,1986,9759,25489,0],[0.0,1316,16384,40591,1],[1.0,355,4730,9476,0]],"counting":[[0.0,1753,16384,31384,1],[1.0,329,4281,11353,0],[0.0,1286,16384,32739,1]],"logic":[[1.0,373,3740,6235,0],[1.0,527,6864,12649,0],[1.0,460,6051,12114,0]],"tools":[[1.0,382,4746,7721,0],[0.8,269,3380,5006,0],[1.0,219,2820,4587,0]],"agent":[[0.714,148,1531,2939,0],[1.0,338,4061,8900,0],[1.0,110,1360,1653,0]],"document":[[1.0,154,1384,3148,0],[1.0,162,1437,3206,0],[1.0,167,1590,3557,0]]}},{"name":"Medium","slow":0,"score":85.93,"margin":8.91,"rounds":3,"asked":36,"seconds":14194,"tokens":172245,"cut":2,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.8667,"trace":1.0,"bug":1.0,"machine":1.0,"counting":0.3333,"logic":0.3333,"tools":1.0,"agent":0.7778,"document":1.0},"questions":{"records":[[1.0,328,4184,7496,0],[1.0,399,5216,9906,0],[1.0,363,4794,8668,0]],"changes":[[1.0,109,1418,3914,0],[1.0,125,1663,4528,0],[1.0,108,1332,3778,0]],"evidence":[[1.0,316,4092,10377,0],[1.0,277,3493,9291,0],[1.0,481,6361,15853,0]],"instructions":[[0.8,196,2466,6241,0],[1.0,200,1739,4419,0],[0.8,181,2415,6232,0]],"trace":[[1.0,694,8877,17139,0],[1.0,264,2211,4382,0],[1.0,185,2480,4801,0]],"bug":[[1.0,215,2799,5607,0],[1.0,627,7367,13898,0],[1.0,175,2327,4618,0]],"machine":[[1.0,493,6415,14905,0],[1.0,778,9579,22013,0],[1.0,1192,12432,27281,0]],"counting":[[0.0,1297,16384,35129,1],[1.0,518,6858,16152,0],[0.0,1453,16384,30150,1]],"logic":[[0.0,680,8619,16339,0],[0.0,400,5256,10371,0],[1.0,543,7137,13731,0]],"tools":[[1.0,246,3006,4154,0],[1.0,147,1873,2628,0],[1.0,241,2978,3734,0]],"agent":[[1.0,169,2067,4109,0],[0.667,130,1617,2542,0],[0.667,105,1234,992,0]],"document":[[1.0,165,1483,3172,0],[1.0,170,1624,3677,0],[1.0,224,2065,5622,0]]}},{"name":"XHigh","slow":0,"score":84.9,"margin":7.73,"rounds":3,"asked":36,"seconds":22796,"tokens":286272,"cut":4,"kinds":{"records":0.8333,"changes":1.0,"evidence":1.0,"instructions":1.0,"trace":0.9167,"bug":1.0,"machine":1.0,"counting":0.6667,"logic":1.0,"tools":0.8667,"agent":0.9048,"document":0.0},"questions":{"records":[[0.5,596,7513,17999,0],[1.0,1104,14221,37128,0],[1.0,749,8814,21103,0]],"changes":[[1.0,167,2154,6801,0],[1.0,180,2394,7696,0],[1.0,348,4197,14556,0]],"evidence":[[1.0,1195,15055,49957,0],[1.0,986,12805,42247,0],[1.0,1017,12398,41225,0]],"instructions":[[1.0,240,3133,9936,0],[1.0,138,1826,5748,0],[1.0,461,6015,20803,0]],"trace":[[0.75,453,5825,14435,0],[1.0,243,3242,9935,0],[1.0,251,3151,7533,0]],"bug":[[1.0,344,4505,11919,0],[1.0,567,7440,16723,0],[1.0,310,4082,11609,0]],"machine":[[1.0,535,6879,18492,0],[1.0,915,11929,29151,0],[1.0,906,11732,28984,0]],"counting":[[1.0,1174,14992,53290,0],[1.0,1015,13186,41803,0],[0.0,1273,16384,39077,1]],"logic":[[1.0,407,5264,14424,0],[1.0,622,8051,20826,0],[1.0,403,5365,14515,0]],"tools":[[0.8,245,3104,4765,0],[0.8,426,5492,12049,0],[1.0,486,6206,13143,0]],"agent":[[0.714,292,3636,8175,0],[1.0,360,4576,13195,0],[1.0,124,1554,1982,0]],"document":[[0.0,1435,16384,89020,1],[0.0,1423,16384,91122,1],[0.0,1406,16384,91661,1]]}}]},{"name":"Qwen4 35B A3B","short":"Qwen4 35B A3B","build":"MLX oQ6e with MTP","levels":[{"name":"Off","slow":0,"score":32.26,"margin":8.36,"rounds":3,"asked":36,"seconds":503,"tokens":37504,"cut":1,"kinds":{"records":0.0833,"changes":0.8,"evidence":0.0,"instructions":0.3333,"trace":0.5,"bug":0.3333,"machine":0.0,"counting":0.1111,"logic":0.0833,"tools":1.0,"agent":0.4603,"document":0.1667},"questions":{"records":[[0.25,12,938,0,0],[0.0,10,620,0,0],[0.0,6,524,0,0]],"changes":[[0.4,4,263,0,0],[1.0,8,527,0,0],[1.0,6,555,0,0]],"evidence":[[0.0,7,509,0,0],[0.0,9,561,0,0],[0.0,4,338,0,0]],"instructions":[[0.2,1,52,0,0],[0.4,1,59,0,0],[0.4,1,49,0,0]],"trace":[[0.0,13,1136,0,0],[0.75,12,871,0,0],[0.75,10,862,0,0]],"bug":[[0.5,3,200,0,0],[0.25,3,161,0,0],[0.25,2,164,0,0]],"machine":[[0.0,6,470,0,0],[0.0,7,508,0,0],[0.0,3,241,0,0]],"counting":[[0.0,188,16384,0,1],[0.333,12,804,0,0],[0.0,11,932,0,0]],"logic":[[0.0,1,65,0,0],[0.25,1,54,0,0],[0.0,1,44,0,0]],"tools":[[1.0,19,1351,0,0],[1.0,23,1369,0,0],[1.0,22,1639,0,0]],"agent":[[0.714,16,1022,0,0],[0.0,33,1963,0,0],[0.667,14,946,0,0]],"document":[[0.0,12,532,0,0],[0.25,17,742,0,0],[0.25,6,49,0,0]]}},{"name":"Low","slow":0,"score":88.23,"margin":7.62,"rounds":3,"asked":36,"seconds":1280,"tokens":111981,"cut":0,"kinds":{"records":0.8333,"changes":1.0,"evidence":0.8889,"instructions":0.8667,"trace":0.6667,"bug":1.0,"machine":1.0,"counting":0.7778,"logic":0.9167,"tools":0.7333,"agent":0.9048,"document":1.0},"questions":{"records":[[1.0,19,1798,3181,0],[1.0,30,2408,3341,0],[0.5,16,1450,2704,0]],"changes":[[1.0,7,631,1507,0],[1.0,9,681,1680,0],[1.0,7,632,1422,0]],"evidence":[[1.0,145,12581,41544,0],[0.667,44,3076,7947,0],[1.0,121,10369,32048,0]],"instructions":[[0.8,11,1098,3269,0],[1.0,16,1553,4280,0],[0.8,10,888,2390,0]],"trace":[[0.75,17,1635,3034,0],[1.0,6,634,1016,0],[0.25,15,1498,2879,0]],"bug":[[1.0,11,1114,1754,0],[1.0,41,4041,6468,0],[1.0,6,538,918,0]],"machine":[[1.0,87,8131,18004,0],[1.0,73,6699,15584,0],[1.0,37,3501,5833,0]],"counting":[[1.0,76,6819,22250,0],[0.667,25,2283,6047,0],[0.667,170,15273,32785,0]],"logic":[[0.75,48,4430,9818,0],[1.0,35,3297,7199,0],[1.0,58,5493,11556,0]],"tools":[[0.8,20,1742,2064,0],[0.4,15,1129,764,0],[1.0,20,1477,802,0]],"agent":[[0.714,15,1047,779,0],[1.0,15,1091,1177,0],[1.0,10,596,201,0]],"document":[[1.0,17,1115,1413,0],[1.0,12,659,976,0],[1.0,11,574,860,0]]}},{"name":"High","slow":0,"score":87.36,"margin":8.99,"rounds":3,"asked":36,"seconds":2067,"tokens":175716,"cut":2,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.8667,"trace":0.9167,"bug":1.0,"machine":0.6667,"counting":0.3333,"logic":1.0,"tools":0.8667,"agent":1.0,"document":0.8333},"questions":{"records":[[1.0,41,3973,5231,0],[1.0,34,3410,5118,0],[1.0,25,2617,3650,0]],"changes":[[1.0,9,665,1569,0],[1.0,7,697,1737,0],[1.0,10,984,2618,0]],"evidence":[[1.0,221,14825,49262,0],[1.0,141,12146,41090,0],[1.0,140,12278,39619,0]],"instructions":[[1.0,58,4440,14149,0],[0.8,14,1407,3705,0],[0.8,14,1316,3822,0]],"trace":[[0.75,39,3714,5583,0],[1.0,19,1886,2881,0],[1.0,21,2144,3189,0]],"bug":[[1.0,24,1703,2580,0],[1.0,45,4576,7023,0],[1.0,15,1421,2987,0]],"machine":[[1.0,68,5523,12848,0],[1.0,130,11832,27609,0],[0.0,67,6311,14085,0]],"counting":[[0.0,234,16384,49483,1],[1.0,87,7847,21095,0],[0.0,172,16384,33366,1]],"logic":[[1.0,59,5418,11770,0],[1.0,66,6170,13489,0],[1.0,93,8647,20107,0]],"tools":[[0.8,28,2372,3042,0],[0.8,22,1883,2595,0],[1.0,43,3586,5861,0]],"agent":[[1.0,19,1327,841,0],[1.0,16,1225,851,0],[1.0,12,1004,535,0]],"document":[[0.75,23,1701,2914,0],[0.75,21,1552,2212,0],[1.0,29,2348,4743,0]]}},{"name":"XHigh","slow":0,"score":80.42,"margin":12.17,"rounds":3,"asked":36,"seconds":2235,"tokens":196664,"cut":1,"kinds":{"records":1.0,"changes":1.0,"evidence":1.0,"instructions":0.8,"trace":0.75,"bug":0.8333,"machine":0.3333,"counting":0.6667,"logic":1.0,"tools":0.9333,"agent":0.6667,"document":0.6667},"questions":{"records":[[1.0,32,3273,4747,0],[1.0,71,6509,15328,0],[1.0,93,8514,21364,0]],"changes":[[1.0,10,1017,2643,0],[1.0,10,1000,2448,0],[1.0,13,1258,3651,0]],"evidence":[[1.0,149,12690,41847,0],[1.0,143,12216,40190,0],[1.0,169,14770,47844,0]],"instructions":[[0.8,30,2778,7658,0],[0.8,15,1437,3878,0],[0.8,23,2283,6161,0]],"trace":[[1.0,79,6742,17990,0],[1.0,17,1737,2318,0],[0.25,26,2601,3920,0]],"bug":[[1.0,19,1748,2861,0],[0.75,123,11053,24903,0],[0.75,12,1156,2115,0]],"machine":[[1.0,141,12605,30133,0],[0.0,106,9982,22276,0],[0.0,52,5053,10563,0]],"counting":[[1.0,64,5568,16948,0],[1.0,41,3786,11175,0],[0.0,173,16384,35375,1]],"logic":[[1.0,95,7884,21359,0],[1.0,109,9410,25985,0],[1.0,120,10580,31642,0]],"tools":[[0.8,56,4862,9113,0],[1.0,45,3863,6298,0],[1.0,46,4049,7005,0]],"agent":[[0.0,29,1843,3558,0],[1.0,35,2568,5490,0],[1.0,18,1340,1038,0]],"document":[[1.0,30,1597,2468,0],[1.0,18,1187,1230,0],[0.0,19,1321,1849,0]]}}]},{"name":"Gemma 4 12B","short":"Gemma 4 12B","build":"GGUF QAT Q4_0","levels":[{"name":"Off","slow":0,"score":41.67,"margin":9.17,"rounds":3,"asked":36,"seconds":2589,"tokens":77537,"cut":1,"kinds":{"records":0.5,"changes":0.9333,"evidence":0.0,"instructions":0.5333,"trace":0.5833,"bug":0.4167,"machine":0.0,"counting":0.7778,"logic":0.1667,"tools":0.5333,"agent":0.5556,"document":0.0},"questions":{"records":[[0.5,49,1584,0,0],[0.5,60,1853,0,0],[0.5,52,1685,0,0]],"changes":[[1.0,2,55,0,0],[0.8,2,55,0,0],[1.0,2,55,0,0]],"evidence":[[0.0,32,1065,0,0],[0.0,21,660,0,0],[0.0,4,106,0,0]],"instructions":[[0.4,2,48,0,0],[0.6,1,32,0,0],[0.6,2,44,0,0]],"trace":[[0.0,48,1602,0,0],[1.0,38,1252,0,0],[0.75,44,1468,0,0]],"bug":[[0.75,24,783,0,0],[0.5,3,85,0,0],[0.0,2,65,0,0]],"machine":[[0.0,546,16384,0,1],[0.0,501,14925,0,0],[0.0,345,10687,0,0]],"counting":[[1.0,32,1079,0,0],[0.667,42,1247,0,0],[0.667,421,12907,0,0]],"logic":[[0.25,50,1671,0,0],[0.25,18,600,0,0],[0.0,62,2055,0,0]],"tools":[[0.4,23,625,0,0],[0.6,20,555,0,0],[0.6,23,628,0,0]],"agent":[[0.0,18,430,0,0],[0.667,23,590,0,0],[1.0,18,509,0,0]],"document":[[0.0,19,49,0,0],[0.0,19,49,0,0],[0.0,19,50,0,0]]}},{"name":"On","slow":0,"score":66.87,"margin":13.84,"rounds":3,"asked":36,"seconds":12452,"tokens":364316,"cut":8,"kinds":{"records":0.0833,"changes":1.0,"evidence":1.0,"instructions":1.0,"trace":0.5833,"bug":0.6667,"machine":0.3333,"counting":0.6667,"logic":0.5833,"tools":1.0,"agent":0.5238,"document":0.5833},"questions":{"records":[[0.0,553,16384,31079,1],[0.0,562,16384,32536,1],[0.25,449,13502,26580,0]],"changes":[[1.0,177,5576,14937,0],[1.0,349,10400,28893,0],[1.0,230,6588,17819,0]],"evidence":[[1.0,361,11079,27899,0],[1.0,353,10653,26819,0],[1.0,153,4134,10084,0]],"instructions":[[1.0,341,10585,26131,0],[1.0,105,3479,9239,0],[1.0,200,5498,12920,0]],"trace":[[0.0,556,16384,33223,1],[1.0,281,8793,17339,0],[0.75,415,11730,22882,0]],"bug":[[1.0,335,10093,19905,0],[0.0,549,16384,29639,1],[1.0,297,9194,20924,0]],"machine":[[1.0,295,9227,21817,0],[0.0,547,16384,40539,1],[0.0,560,16267,33317,0]],"counting":[[1.0,426,13042,28633,0],[1.0,520,15628,40139,0],[0.0,548,16384,31416,1]],"logic":[[1.0,437,13316,25963,0],[0.75,503,15154,36700,0],[0.0,555,16384,32718,1]],"tools":[[1.0,156,4753,9664,0],[1.0,154,4774,10241,0],[1.0,141,4146,8282,0]],"agent":[[0.571,58,1760,4052,0],[0.0,103,3051,9367,0],[1.0,94,2655,6197,0]],"document":[[1.0,171,4063,9075,0],[0.75,167,4104,9985,0],[0.0,749,16384,78213,1]]}}]},{"name":"Gemma 4 E4B","short":"Gemma 4 E4B","build":"MLX 4-bit","levels":[{"name":"Off","slow":0,"score":16.67,"margin":7.83,"rounds":3,"asked":36,"seconds":1533,"tokens":79045,"cut":0,"kinds":{"records":0.0,"changes":0.5333,"evidence":0.0,"instructions":0.4,"trace":0.0833,"bug":0.0833,"machine":0.0,"counting":0.2222,"logic":0.1667,"tools":0.0667,"agent":0.4444,"document":0.0},"questions":{"records":[[0.0,1,56,0,0],[0.0,1,55,0,0],[0.0,1,55,0,0]],"changes":[[0.4,1,55,0,0],[0.6,1,55,0,0],[0.6,1,55,0,0]],"evidence":[[0.0,2,106,0,0],[0.0,2,100,0,0],[0.0,2,103,0,0]],"instructions":[[0.4,1,48,0,0],[0.4,1,48,0,0],[0.4,1,46,0,0]],"trace":[[0.0,94,4951,0,0],[0.25,40,2091,0,0],[0.0,61,3260,0,0]],"bug":[[0.25,1,67,0,0],[0.0,2,108,0,0],[0.0,1,53,0,0]],"machine":[[0.0,109,5760,0,0],[0.0,119,6204,0,0],[0.0,107,5648,0,0]],"counting":[[0.0,85,4507,0,0],[0.667,70,3724,0,0],[0.0,171,8898,0,0]],"logic":[[0.25,136,7143,0,0],[0.25,103,5412,0,0],[0.0,143,7514,0,0]],"tools":[[0.0,73,3716,9956,0],[0.0,12,560,0,0],[0.2,36,1828,4602,0]],"agent":[[0.0,60,2929,8626,0],[0.333,48,2288,6524,0],[1.0,30,1453,3704,0]],"document":[[0.0,4,52,0,0],[0.0,4,49,0,0],[0.0,4,48,0,0]]}},{"name":"On","slow":0,"score":37.56,"margin":9.33,"rounds":3,"asked":36,"seconds":3636,"tokens":187076,"cut":0,"kinds":{"records":0.3333,"changes":0.8667,"evidence":0.0,"instructions":0.6,"trace":0.3333,"bug":0.5,"machine":0.0,"counting":0.2222,"logic":0.4167,"tools":0.6,"agent":0.6349,"document":0.0},"questions":{"records":[[0.25,128,6665,14858,0],[0.5,92,4836,11224,0],[0.25,189,9752,22564,0]],"changes":[[0.8,28,1472,4227,0],[1.0,44,2315,7321,0],[0.8,36,1918,5467,0]],"evidence":[[0.0,81,4251,12560,0],[0.0,36,1922,5127,0],[0.0,58,3098,9478,0]],"instructions":[[0.6,19,1043,3063,0],[0.6,11,599,1533,0],[0.6,20,1095,3096,0]],"trace":[[0.25,90,4739,9798,0],[0.25,47,2494,5136,0],[0.5,94,4976,9704,0]],"bug":[[0.5,61,3211,7397,0],[0.75,199,10222,21587,0],[0.25,171,8898,28905,0]],"machine":[[0.0,154,8044,22636,0],[0.0,206,10603,28312,0],[0.0,215,11048,26572,0]],"counting":[[0.0,131,6867,19041,0],[0.667,235,12073,29054,0],[0.0,118,6162,14695,0]],"logic":[[1.0,147,7687,14729,0],[0.25,242,12387,24606,0],[0.0,201,10375,22537,0]],"tools":[[1.0,86,4327,11966,0],[0.6,94,4777,13695,0],[0.2,149,7526,21907,0]],"agent":[[0.571,47,2263,7581,0],[0.333,53,2579,8013,0],[1.0,27,1254,3237,0]],"document":[[0.0,36,1562,4884,0],[0.0,42,1872,5359,0],[0.0,48,2164,7238,0]]}}]}],"rounds":3,"limit":16384,"notes":["Qwen3.8 27B ran at about half speed for two hours of its low level, for reasons I couldn't find, so that time is too long. The score isn't affected.","Gemma 4 E4B often started thinking again partway through tool and agent tasks, even with thinking off."],"tested":"Dec 25, 2026","groups":[{"title":"Everyday work","kinds":[{"id":"records","title":"Adding up records","about":"Work out one trading day from a messy till log with voids, refunds and three time zones."},{"id":"changes","title":"Changing plans","about":"Follow a thread where the plan keeps changing and only one person's word counts."},{"id":"evidence","title":"What's proven","about":"Say what a log with a hole in it proves, rules out and leaves open."},{"id":"instructions","title":"Exact instructions","about":"Write five lines that follow every rule, such as word counts and a letter to avoid."}]},{"title":"Code","kinds":[{"id":"trace","title":"Reading code","about":"Work out what a short Python program leaves behind, without running it."},{"id":"bug","title":"Finding a bug","about":"Find the one wrong line, and say which inputs it breaks."},{"id":"machine","title":"State machines","about":"Design a state machine that accepts exactly the right strings. It's tested by running it."}]},{"title":"Reasoning","kinds":[{"id":"counting","title":"Counting","about":"Count arrangements exactly, such as hands of cards or seats at a round table."},{"id":"logic","title":"Logic","about":"Find every finishing order that fits a set of clues."}]},{"title":"Tools and documents","kinds":[{"id":"tools","title":"Using tools","about":"Reserve stock for a shop's orders through tool calls, in the right order and without double booking."},{"id":"agent","title":"Agent tasks","about":"Repair a setting or trace a fact in a small simulated repository, within the rules."},{"id":"document","title":"Long documents","about":"Total up entries scattered through a very long document, with later corrections applied."}]}]};
+const STILL = document.body.classList.contains("still");
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
+const plural = (n, word) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+const clock = s => { const m = Math.round(s / 60); return s < 60 ? `${Math.max(1, Math.round(s))} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
+const KINDS = DATA.groups.flatMap(g => g.kinds.map(k => ({ ...k, group: g.title })));
+const ASKED = DATA.rounds * KINDS.length;
+// A row is one model at one thinking level. A question is [points, seconds, tokens, thinking characters, cut off].
+const ROWS = DATA.models.flatMap((m, mi) => m.levels.map((l, li) => ({ ...l, model: m, mi, li, id: `${mi}.${li}`, done: l.rounds === DATA.rounds })));
+const of = mi => ROWS.filter(r => r.mi === mi), row = id => ROWS.find(r => r.id === id);
+const best = DATA.models.map((_, i) => [...of(i)].sort((a, b) => b.score - a.score)[0]);
+const full = (r, what) => r[what] * ASKED / r.asked;      // an unfinished level, at the pace it has kept so far
+const state = { topic: "", spend: "seconds", focus: 0, turn: 0 };
+const INK = { off: "#fff", low: "#fff", medium: "#fff", high: "#1d1206", xhigh: "#1d1206", on: "#1d1206" };
+const tint = r => { const k = r.name.toLowerCase(); return `--fill: var(--${k}); --ink: ${INK[k]}`; };
+const scoreText = r => (r.margin == null ? `Score ${Math.round(r.score)}` : `Score ${Math.round(r.score)}, give or take ${Math.round(r.margin)}`) + (r.done ? "" : `, after ${r.rounds} of ${DATA.rounds} rounds`);
+
+// -- the bars --------------------------------------------------------------
+
+function bars() {
+  const group = DATA.groups.find(g => g.title === state.topic), value = r => group ? 100 * mean(group.kinds.map(k => r.kinds[k.id])) : r.score;
+  $("subject").textContent = group ? `${group.title}, percent of points` : "Score out of 100";
+  const team = (m, mi, bar, ticks) => `<div class="team" style="--n: ${m.levels.length}"><div class="plot">${of(mi).map(bar).join("")}</div>
+    ${ticks ? `<div class="ticks">${m.levels.map(l => `<span>${l.name.replace("Medium", "Med")}</span>`).join("")}</div>` : ""}
+    <div class="who"><b>${m.short}</b>${ticks ? `<small>${m.build}</small>` : ""}</div></div>`;
+  const shell = (r, inside, label) => `<button type="button" class="bar${r.done ? "" : " part"}" data-dot="${r.id}" style="${tint(r)}" aria-label="${r.model.name}, thinking ${r.name.toLowerCase()}: ${label}">${inside}</button>`;
+  $("scores").innerHTML = DATA.models.map((m, mi) => team(m, mi, r => {
+    const v = value(r), low = Math.max(0, r.score - r.margin), high = Math.min(100, r.score + r.margin);
+    return shell(r, `<i style="height: ${v}%"></i>${group || r.margin == null ? "" : `<u style="bottom: ${low}%; height: ${high - low}%"></u>`}<b${v < 9 ? ` style="color: var(--text); bottom: calc(${v}% + 5px)"` : ""}>${Math.round(v)}</b>`, group ? `${Math.round(v)}%` : scoreText(r));
+  }, true)).join("");
+  const what = state.spend, most = Math.max(...ROWS.map(r => full(r, what)));
+  $("costname").textContent = what === "seconds" ? `Time to answer all ${ASKED} questions` : `Tokens written for all ${ASKED} questions`;
+  $("costs").innerHTML = DATA.models.map((m, mi) => team(m, mi, r => {
+    const v = full(r, what), h = 78 * v / most, text = what === "seconds" ? (v < 3570 ? `${Math.round(v / 60)}m` : `${(v / 3600).toFixed(1)}h`) : `${Math.round(v / 1000)}K`;
+    return shell(r, `<i style="height: max(${h}%, 3px)"></i><b style="bottom: calc(${h}% + 6px)">${text}${what === "seconds" && r.slow ? "*" : ""}</b>`, text);
+  }, false)).join("");
+  mark();
+}
+const mark = () => document.querySelectorAll(".bar").forEach(b => b.classList.toggle("picked", !STILL && [$("left").value, $("right").value].includes(b.dataset.dot)));
+
+// From a cold coal at 0 to a glowing one at 100, with whichever text color reads better on it.
+const RAMP = [[49, 65, 74], [138, 59, 34], [242, 138, 48]];
+function heat(share, inside, attrs = "") {
+  const at = 2 * share, from = Math.min(1, Math.floor(at)), mix = RAMP[from].map((v, i) => Math.round(v + (RAMP[from + 1][i] - v) * (at - from)));
+  const light = mix.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  return `<div class="tile" ${attrs} style="background: rgb(${mix}); color: ${1.05 / (light + .05) > (light + .05) / .056 ? "#fff" : "#1b1206"}">${inside}</div>`;
+}
+// -- the tooltip -----------------------------------------------------------
+
+const tip = $("tip"), hide = () => { tip.className = ""; };
+function show(target, html) {
+  tip.innerHTML = html; tip.className = "show";
+  const a = target.getBoundingClientRect(), b = tip.getBoundingClientRect(), pad = 10;
+  const left = Math.min(Math.max(pad, a.left + a.width / 2 - b.width / 2), innerWidth - b.width - pad);
+  const body = target.querySelector("i"), top = body ? body.getBoundingClientRect().top : a.top, above = top - b.height - 16;
+  tip.style.left = `${left}px`; tip.style.top = `${above > pad ? above : a.bottom + 8}px`;
+}
+const pointsText = q => q[4] ? "hit the length limit" : q[0] >= .999 ? "all points" : q[0] ? `${Math.round(q[0] * 100)}% of points` : "no points";
+function explain(target) {
+  const cell = target.closest?.("[data-row]"), dot = target.closest?.("[data-dot]");
+  if (cell) {
+    const r = row(cell.dataset.row), kind = KINDS.find(k => k.id === cell.dataset.of);
+    show(cell, `<b>${kind.title}</b><p>${r.model.name}, thinking ${r.name.toLowerCase()}</p><table>` + r.questions[kind.id].map((q, i) =>
+      `<tr><td>${i + 1}</td>` + (q ? `<td>${pointsText(q)}</td><td>${clock(q[1])}</td><td>${plural(q[2], "token")}</td>` : `<td>not asked yet</td>`) + "</tr>").join("") + "</table>");
+  } else if (dot) {
+    const r = row(dot.dataset.dot);
+    show(dot, `<b>${r.model.name}, thinking ${r.name.toLowerCase()}</b><p>${scoreText(r)}<br>${clock(r.seconds)} for ${r.asked} questions<br>${plural(r.tokens, "token")} written${r.cut ? `<br>${plural(r.cut, "answer")} hit the length limit` : ""}</p>`);
+  } else hide();
+}
+
+// -- score against time ----------------------------------------------------
+
+function curve() {
+  const W = Math.max(330, $("curve").clientWidth), narrow = W < 640, H = narrow ? 380 : 440, L = 40, R = narrow ? 18 : 178, T = 22, B = 46;
+  const cost = r => full(r, "seconds"), all = ROWS.map(cost), lo = Math.log(Math.min(...all) / 1.25), hi = Math.log(Math.max(...all) * 1.2);
+  const x = v => L + (Math.log(v) - lo) / (hi - lo) * (W - L - R), y = v => T + (100 - Math.min(100, Math.max(0, v))) / 100 * (H - T - B);
+  const ticks = [5, 10, 20, 30, 60, 120, 240, 480].map(m => [m * 60, m < 60 ? `${m} min` : `${m / 60} h`]);
+  const halo = "paint-order:stroke;stroke:var(--bg);stroke-width:5px";
+  let out = [0, 25, 50, 75, 100].map(v => `<path d="M${L} ${y(v)}H${W - R}" stroke="var(--line)"/><text x="${L - 10}" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join("");
+  out += ticks.filter(([v]) => Math.log(v) > lo && Math.log(v) < hi).filter((_, i) => !narrow || i % 2 === 0).map(([v, name]) => `<text x="${x(v)}" y="${H - B + 24}" text-anchor="middle">${name}</text>`).join("");
+  const order = DATA.models.map((_, i) => i).filter(i => i !== state.focus).concat(state.focus), named = [];
+  for (const mi of order) {
+    const on = mi === state.focus, rows = of(mi), color = on ? "var(--deep)" : "var(--dim)", at = rows.map(r => [x(cost(r)), y(r.score)]);
+    out += `<path d="M${at.map(p => p.join(" ")).join("L")}" fill="none" stroke="${color}" stroke-width="${on ? 3 : 2}" stroke-linejoin="round"/>`;
+    rows.forEach((r, i) => {
+      const [px, py] = at[i];
+      if (on && r.margin != null) out += `<path d="M${px} ${y(r.score + r.margin)}V${y(r.score - r.margin)}" stroke="${color}" stroke-width="1.5" opacity=".7"/>`;
+      out += `<g data-dot="${r.id}" tabindex="0" role="img" aria-label="${r.model.name}, ${r.name}: ${scoreText(r)}, ${clock(r.seconds)}"><circle cx="${px}" cy="${py}" r="15" fill="transparent"/><circle cx="${px}" cy="${py}" r="${on ? 7 : 5}" fill="${r.done ? color : "var(--bg)"}" stroke="${r.done ? "var(--bg)" : color}" stroke-width="2"/></g>`;
+      if (on) {
+        const next = at[i + 1], before = next && (i === 0 || Math.abs(px - next[0]) < 60);
+        out += `<text x="${px + (before ? -10 : 10)}" y="${py + 23}" text-anchor="${before ? "end" : "start"}" style="fill:var(--text);font-weight:600;${halo}">${r.name}</text>`;
+      }
+    });
+    if (!on) named.push({ text: rows[0].model.short, x: at.at(-1)[0] + 14, y: at.at(-1)[1] + 5 });
+  }
+  if (!narrow) {
+    named.sort((a, b) => a.y - b.y).forEach((n, i, list) => { const up = list[i - 1]; if (up && n.y - up.y < 18 && Math.abs(n.x - up.x) < 170) n.y = up.y + 18; });
+    out += named.map(n => `<text x="${n.x}" y="${n.y}" style="${halo}">${n.text}</text>`).join("");
+  }
+  out += `<text x="${L}" y="${H - 2}">Time to answer all ${ASKED} questions</text><text x="0" y="12">Score</text>`;
+  $("curve").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Score against time">${out}</svg>`;
+}
+
+// -- compare ---------------------------------------------------------------
+
+function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function compare() {
+  const a = row($("left").value), b = row($("right").value);
+  const label = r => `${r.model.name} ${/O[nf]/.test(r.name) ? "with thinking" : "on"} ${r.name.toLowerCase()}`;
+  const rounds = [...Array(Math.min(a.rounds, b.rounds)).keys()];
+  const gaps = KINDS.map(k => rounds.map(i => a.questions[k.id][i][0] - b.questions[k.id][i][0]));
+  const gap = 100 * mean(gaps.map(mean)), draw = random(7), tries = [];
+  for (let t = 0; t < 4000; t++) tries.push(100 * mean(gaps.map(g => mean(g.map(() => g[Math.floor(draw() * g.length)])))));
+  tries.sort((p, q) => p - q);
+  // Three rounds a kind vary less when redrawn than fresh rounds would, so widen the range to make up for it.
+  const wide = Math.sqrt(rounds.length / Math.max(1, rounds.length - 1)), low = gap + (tries[100] - gap) * wide, high = gap + (tries[3899] - gap) * wide;
+  const n = Math.round(Math.abs(gap)), [win, lose] = gap > 0 ? [a, b] : [b, a], [from, to] = (gap > 0 ? [low, high] : [-high, -low]).map(Math.round);
+  const slow = a.seconds / a.asked > b.seconds / b.asked ? [a, b] : [b, a], times = (slow[0].seconds / slow[0].asked) / (slow[1].seconds / slow[1].asked);
+  const wait = times < 1.15 ? "Both took about as long." : `${label(slow[0])} took ${times < 10 ? times.toFixed(1) : Math.round(times)} times as long.`;
+  const real = Math.round(low) > 0 || Math.round(high) < 0, apart = win.score - win.margin > lose.score + lose.margin;
+  let text;
+  if (a === b) text = "<b>That's the same thing twice.</b> Pick two different ones.";
+  else if (rounds.length < 2) text = `<b>Too early to say.</b><span>They share only one finished round so far. ${wait}</span>`;
+  else if (real) text = `<b>${label(win)} is ${apart ? "clearly" : "probably"} ahead, by ${plural(n, "point")}.</b><span>The likely gap is between ${from} and ${to} points. ${wait}</span>`;
+  else text = `<b>Call it a tie.</b><span>${n ? `${label(win)} scored ${plural(n, "point")} more, but that could be chance` : "They scored the same"}. The real gap could be anywhere from ${from < 0 ? `${plural(-from, "point")} behind` : "level"} to ${to} ahead. ${wait}</span>`;
+  $("verdict").innerHTML = text;
+  $("duel").innerHTML = `<div></div><div class="axis"><span>0%</span><span>Points earned</span><span>100%</span></div><div></div>` + KINDS.map(k => {
+    const [p, q] = [a, b].map(r => 100 * mean(rounds.map(n => r.questions[k.id][n][0]))), d = Math.round(p - q), x = v => 1.5 + v * .97;
+    const dots = Math.abs(p - q) < 1 ? `<circle cx="${x(p)}%" cy="18" r="7.5" fill="var(--deep)"/><circle cx="${x(p)}%" cy="18" r="3.5" fill="var(--flame)"/>`
+      : `<line x1="${x(p)}%" x2="${x(q)}%" y1="18" y2="18" stroke="${d > 0 ? "var(--deep)" : "var(--flame)"}" stroke-width="4" opacity=".5"/><circle cx="${x(q)}%" cy="18" r="7.5" fill="var(--flame)"/><circle cx="${x(p)}%" cy="18" r="7.5" fill="var(--deep)"/>`;
+    return `<div class="name">${k.title}</div><div><svg role="img" aria-label="${Math.round(p)}% against ${Math.round(q)}%"><line x1="${x(0)}%" x2="${x(100)}%" y1="18" y2="18" stroke="var(--line)"/>${dots}</svg></div><div class="far">${d ? `${d > 0 ? "First" : "Second"} by ${Math.abs(d)}` : "Even"}</div>`;
+  }).join("");
+  mark();
+}
+
+// -- wiring ----------------------------------------------------------------
+
+function choice(id, options, key, after) {
+  const box = $(id), draw = () => box.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(state[key] === options[i][0])));
+  options.forEach(([value, text]) => box.append(el("button", { type: "button", textContent: text, onclick() { state[key] = value; draw(); after(); } })));
+  draw();
+}
+const running = DATA.models.filter(m => m.levels.some(l => l.rounds < DATA.rounds));
+const COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][DATA.models.length] ?? DATA.models.length;
+const names = running.map(m => m.short).join(" and ");
+$("intro").textContent = `${COUNT} local models on one MacBook Pro (M5 Pro, 64 GB). Each answered the same ${ASKED} questions at every thinking level it has.`;
+$("range").innerHTML = "Where two ranges overlap, call it a tie." + (running.length ? `<br>Striped: ${names} is still on its last round.` : "")
+  + (ROWS.some(r => r.slow) ? "<br>* Too long. The Mac ran slowly for part of this one." : "");
+$("stamp").innerHTML = `Version 2 draft, ${DATA.tested}<br>github.com/llostinthesauce/hearthbench`;
+$("notes").textContent = `Last tested ${DATA.tested}. All answers are graded by code. Every kind of question counts the same, and partly right answers earn part of the points. An answer that ran past ${DATA.limit.toLocaleString("en-US")} tokens, thinking included, gets none. Ranges are a rough 95%, so where two overlap, call it a tie.`
+  + (running.length ? ` ${names} is still on its last round.` : "");
+$("extra").textContent = (ROWS.some(r => r.slow) ? "* " : "") + DATA.notes.join(" "); $("extra").hidden = !DATA.notes.length;
+bars();
+if (!STILL) {
+  for (const id of ["left", "right"]) DATA.models.forEach((m, mi) => {
+    const group = el("optgroup", { label: `${m.name}, ${m.build}` });
+    of(mi).forEach(r => group.append(el("option", { value: r.id, textContent: `${m.name}, thinking ${r.name.toLowerCase()}` })));
+    $(id).append(group);
+  });
+  $("left").value = best[0].id; $("right").value = (best[1] || ROWS[1]).id;
+  $("left").onchange = $("right").onchange = compare;
+  choice("topic", [["", "All questions"], ...DATA.groups.map(g => [g.title, g.title])], "topic", bars);
+  choice("spend", [["seconds", "Time"], ["tokens", "Tokens"]], "spend", bars);
+  $("bars").addEventListener("click", e => {
+    const bar = e.target.closest(".bar");
+    if (bar) { $(state.turn++ % 2 ? "right" : "left").value = bar.dataset.dot; compare(); }
+  });
+  choice("chips", DATA.models.map((m, i) => [i, m.short]), "focus", curve);
+  $("all").innerHTML = `<tr><th>Model and thinking level</th><th>Score</th>${KINDS.map(k => `<th title="${k.about}">${k.title}</th>`).join("")}<th>Cut off</th><th>Tokens</th><th>Time</th></tr>`
+    + ROWS.map(r => `<tr><td>${r.model.short}, ${r.name.toLowerCase()}</td><td><b>${Math.round(r.score)}</b>${r.margin == null ? "" : ` ± ${Math.round(r.margin)}`}</td>${KINDS.map(k => `<td>${heat(r.kinds[k.id], Math.round(100 * r.kinds[k.id]), `data-row="${r.id}" data-of="${k.id}"`)}</td>`).join("")}<td>${r.cut}</td><td>${Math.round(r.tokens / 1000)}K</td><td>${clock(r.seconds)}</td></tr>`).join("");
+  curve(); compare();
+  new ResizeObserver(curve).observe($("curve"));
+  document.addEventListener("pointerover", e => explain(e.target));
+  document.addEventListener("focusin", e => { if (e.target.matches(":focus-visible")) explain(e.target); });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
+}
+</script>
+</body>
+</html>

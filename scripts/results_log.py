@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild docs/RESULTS.md and the README results table from stored runs.
+"""Rebuild docs/RESULTS.md and the README results tables from stored runs.
 
     llm results            # rewrite both from results/
     llm results --check    # exit 1 if either is out of date
@@ -41,7 +41,7 @@ RESULTS = ROOT / "results"
 PAGE = ROOT / "docs" / "RESULTS.md"
 README = ROOT / "README.md"
 LOCAL_CATALOG = ROOT / "configs" / "model_catalog.local.json"
-START, END = "<!-- results:start -->", "<!-- results:end -->"
+MARKS = ("<!-- results:{}:start -->", "<!-- results:{}:end -->")  # around each table in the README
 
 SUITES = {
     "toolcall": "Tool calls",
@@ -267,6 +267,7 @@ class Store:
         self.work, self.challenge, self.hard, self.probes = [], [], [], []
         self.cards, self.speed, self.lengths, self.showdown = [], [], [], []
         self.scores, self.other_versions = [], 0
+        self.short = []
         self.skipped: dict[str, int] = defaultdict(int)
         seen: set[tuple] = set()
         for folder, dirs, files in os.walk(Path(root).resolve()):
@@ -295,6 +296,9 @@ class Store:
         manifest = read_json(path)
         if isinstance(manifest, dict) and str(manifest.get("suite", "")).startswith("score-"):
             self._score(path, manifest)
+            return
+        if isinstance(manifest, dict) and manifest.get("suite") == "short-draft":
+            self._short(path, manifest)
             return
         if not isinstance(manifest, dict) or manifest.get("suite") not in ("work-v1", "challenge-v1"):
             return
@@ -328,6 +332,23 @@ class Store:
                                     effort=manifest["effort"], runtime=manifest["runtime"],
                                     context=manifest["context"],
                                     speed=manifest.get("speed", {}), **hearth_score.summarize(rows)))
+
+    def _short(self, path: Path, manifest: dict) -> None:
+        """A version 2 run, graded again under today's rules. A level with no finished round is left out."""
+        import short_score
+
+        rows = [short_score.regrade(row) for file in sorted(path.parent.glob("run-*.jsonl")) for row in read_lines(file)]
+        if not rows or not (build := self._build(manifest["model"])):
+            return
+        by_level = {level: [r for r in rows if r["level"] == level] for level in manifest["levels"]}
+        levels = {level: short_score.summarize(mine) for level, mine in by_level.items()}
+        levels = {level: result for level, result in levels.items() if result["rounds"]}
+        if levels:
+            self.short.append(dict(build=build, date=max(row["at"] for row in rows)[:10], runtime=manifest["runtime"],
+                                   when=manifest["sessions"][0]["started"], fingerprint=manifest["fingerprint"],
+                                   rows=by_level, levels=levels, planned=manifest["rounds"],
+                                   complete=all(levels.get(level, {}).get("rounds") == manifest["rounds"]
+                                                for level in manifest["levels"])))
 
     def _summary(self, path: Path) -> None:
         data = read_json(path)
@@ -571,6 +592,140 @@ def score_section(store: Store) -> list[str]:
     lines += ["", "Every part, with its weight:", "",
               *table(["Part", "Weight", *(f"{r['build'].model}, {r['build'].build}" for r in runs)], rows, 1)]
     return lines
+
+
+# -- version 2 ---------------------------------------------------------------
+
+LEVELS = {"off": "Off", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "on": "On"}
+
+
+def short_runs(store: Store) -> list[dict]:
+    """The latest version 2 run per build, best level first."""
+    latest = newest(store.short, lambda r: (r["build"].file, r["runtime"]))
+    for run in latest:
+        run["build"].dates.add(run["date"])
+    return sorted(latest, key=lambda r: -max(level["score"] for level in r["levels"].values()))
+
+
+def short_score_text(result: dict, planned: int) -> str:
+    if result["rounds"] < planned:
+        return f"{result['score']:.0f} so far, {result['rounds']} of {planned} rounds"
+    return f"{result['score']:.0f} ± {result['margin']:.0f}"
+
+
+def short_glance(store: Store) -> list[str]:
+    """One row per model with every thinking level side by side, for the README and the results page."""
+    runs = short_runs(store)
+    if not runs:
+        return ["No model has finished a round of version 2 yet."]
+    shown = [level for level in LEVELS if any(level in run["levels"] for run in runs)]
+    rows = []
+    for run in runs:
+        top = max(result["score"] for result in run["levels"].values())
+        cells = []
+        for level in shown:
+            result = run["levels"].get(level)
+            text = short_score_text(result, run["planned"]) if result else "—"
+            cells.append(f"**{text}**" if run["complete"] and result and result["score"] == top else text)
+        rows.append([f"{run['build'].model}, {run['build'].build}", *cells, day_text(run["date"])])
+    return table(["Model", *(f"Thinking {LEVELS[level].lower()}" for level in shown), "Tested"], rows, 1)
+
+
+def short_section(store: Store) -> list[str]:
+    runs = short_runs(store)
+    if not runs:
+        return []
+    import short_score
+
+    lines = [
+        "## Hearthbench score v2 (draft)", "", *short_glance(store), "",
+        f"Twelve kinds of question, asked {short_score.ROUNDS} times each with new numbers, at every thinking level a model "
+        "has. Every kind is worth the same, and partly right answers earn part of the points. A model's best level is in "
+        "bold. The ± is a rough 95% range, so treat levels whose ranges overlap as a tie. It's a draft, so the questions "
+        "can still change. **Don't compare these with version 1 scores.** It's a different and harder test.", "",
+        "How each level went. Time and tokens cover all the questions at that level. A reply cut off by the "
+        f"{short_score.REPLY_TOKENS:,}-token limit gets no points.", ""]
+    rows, kinds = [], []
+    for run in runs:
+        for level, result in run["levels"].items():
+            lead = [*names(run["build"], run["date"]), LEVELS[level]]
+            rows.append([*lead, run["runtime"], short_score_text(result, run["planned"]),
+                         *(f"{share:.0%}" for share in result["groups"].values()), result["cut_off"],
+                         f"{result['generated']:,}", duration(result["seconds"])])
+            kinds.append([*lead, *(f"{result['kinds'][kind]:.0%}" for kind in short_score.KINDS)])
+    return [*lines, *table(["Model", "Build", "Thinking", "Runtime", "Score", *short_score.GROUPS, "Cut off",
+                            "Tokens written", "Time"], rows, 4),
+            "", "Points earned on each kind of question:", "",
+            *table(["Model", "Build", "Thinking", *short_score.KINDS.values()], kinds, 3)]
+
+
+# -- everything before the score ---------------------------------------------
+
+
+def older(store: Store) -> list[dict]:
+    """What each build did before the score existed, in the same units: percent right and tokens a second."""
+    found: dict[str, dict] = {}
+
+    def note(build: Build, day: str, name: str, value, first: bool = False) -> None:
+        entry = found.setdefault(build.file, dict(build=build, dates=set(), speeds=[]))
+        entry["dates"].add(day)
+        if name == "speed":
+            entry["speeds"].append((day, *value))
+        elif name not in entry or day >= entry[name][0]:
+            entry[name] = (day, value)
+
+    for card in store.cards:
+        done = [card["evals"][suite].credit for suite in SUITES if suite in card["evals"]]
+        if len(done) >= 6:  # one or two easy suites would flatter a model
+            note(card["build"], card["date"], "small", statistics.mean(done))
+    for item in store.showdown:
+        done = [value for suite in SUITES if (value := item["arm"]["axes"].get(suite)) is not None]
+        if len(done) >= 6:
+            note(item["build"], item["date"], "small", statistics.mean(done))
+    for run in filter(scored, store.work):
+        note(run["build"], run["date"], "work", run["stats"]["macro"])
+    for run in store.hard:
+        note(run["build"], run["date"], "hard", statistics.mean(r["passed"] is True for r in run["rows"]))
+    totals = challenge_totals(store)
+    for run in store.challenge:
+        quiz = totals[run["build"].file]
+        note(run["build"], run["date"], "challenge", quiz["right"] / quiz["asked"])
+    for row in store.speed:
+        note(row["build"], row["date"], "speed", (row["served"], row["tps"]))
+    for item in store.lengths:
+        if 1 in item["cells"]:
+            note(item["build"], item["date"], "speed", (True, item["cells"][1][0]))
+    for item in stream_rows(store):
+        if item["size"] == 1024:
+            note(item["build"], item["date"], "speed", (True, item["row"]["output_tokens_per_second"]))
+    for entry in found.values():
+        served = any(row[1] for row in entry["speeds"])
+        same = [row for row in entry["speeds"] if row[1] == served]
+        last = max((day for day, *_ in same), default=None)
+        entry["served"] = served
+        entry["tps"] = statistics.median(tps for day, _, tps in same if day == last) if same else None
+    return list(found.values())
+
+
+def history(store: Store) -> list[str]:
+    """One row per model: the build with the most kinds of result, then the smallest, so most speeds are for 4-bit builds."""
+    parts = ("small", "work", "hard", "challenge")
+    by_model = defaultdict(list)
+    for entry in older(store):
+        by_model[entry["build"].model].append(entry)
+    rows = []
+    for model, entries in by_model.items():
+        best = max(entries, key=lambda e: (sum(part in e for part in parts), e["served"], -(e["build"].gb or 0)))
+        build, days = best["build"], {day for e in entries for day in e["dates"]}
+        build.dates |= best["dates"]
+        rate = f"{best['tps']:.0f}{'' if best['served'] else ' *'}" if best["tps"] else "—"
+        rows.append((max(days), [model, build.build, len(entries),
+                                 *(f"{best[part][1]:.0%}" if part in best else "—" for part in parts), rate,
+                                 f"{build.gb:.0f} GB" if build.gb else "—", day_text(max(days))]))
+    rows.sort(key=lambda r: r[1][0])
+    rows.sort(key=lambda r: r[0], reverse=True)
+    return table(["Model", "Build", "Builds tried", "Small tests", "Everyday work", "Hard problems",
+                  "Challenge questions", "Output tok/s", "Weights", "Last run"], [row for _, row in rows], 2)
 
 
 # -- everyday work -----------------------------------------------------------
@@ -933,7 +1088,7 @@ def spread(values: list[float]) -> str:
     return f"{middle} ({min(values):.1f}–{max(values):.1f})" if len(values) >= 3 else middle
 
 
-# -- the page and the README table -------------------------------------------
+# -- the page and the README tables ------------------------------------------
 
 
 def glance(store: Store) -> list[str]:
@@ -984,9 +1139,17 @@ def render(store: Store) -> str:
         "Every published result from this repo, measured on one M5 Pro MacBook Pro with 64 GB of memory. It covers stock "
         "public releases and plain conversions of them.", "",
         "`llm results` generates this page from the stored runs. Edit `scripts/results_log.py`, not the page.", "",
-        *score_section(store), "",
+        *short_section(store), "", *score_section(store), "",
+        "## Before the score", "",
+        "Published runs from before the score existed, one row per model, using the build with the most results. They "
+        "used different tasks and settings, so they don't count towards either score. Everything is a percentage of what "
+        "that model was asked. A dash means there's no full result.", "",
+        *history(store), "",
+        "- **Small tests** averages eight short sets, such as tool calls, reasoning and finding a fact. It needs at least "
+        "six of them.",
+        "- **Output tok/s** is the latest speed through a server. A star marks a speed measured on the engine alone.", "",
         "## Recent models", "",
-        "These runs came before the score, so none of them count towards it.", "",
+        "The December runs from that list, in more detail.", "",
         *glance(store), "",
         "- **Everyday work** is a score over 15 tasks. **Hard problems** and **challenge questions** are counts of right "
         "answers, and the challenge total depends on how many rounds a model has done.",
@@ -1032,16 +1195,18 @@ def render(store: Store) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
 
 
-def readme_block(store: Store) -> str:
-    return "\n".join([START, "", *score_glance(store), "",
-                      "The older runs below used only some of those tasks, so they don't have a score:", "",
-                      *glance(store), "", END])
+README_TABLES = {"v2": short_glance, "v1": score_glance, "history": history}
 
 
-def replace_block(text: str, block: str) -> str:
-    if text.count(START) != 1 or text.count(END) != 1:
-        raise ValueError(f"README.md needs one {START} and one {END}")
-    return text[: text.index(START)] + block + text[text.index(END) + len(END):]
+def readme_blocks(store: Store) -> dict[str, str]:
+    return {name: "\n".join(build(store)) for name, build in README_TABLES.items()}
+
+
+def replace_block(text: str, name: str, block: str) -> str:
+    start, end = (mark.format(name) for mark in MARKS)
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise ValueError(f"README.md needs one {start} and one {end}")
+    return text[: text.index(start) + len(start)] + f"\n\n{block}\n\n" + text[text.index(end):]
 
 
 def ignored_by_git(path: Path) -> bool:
@@ -1072,8 +1237,11 @@ def main(argv: list[str] | None = None) -> int:
     if not featured(store.work):
         raise SystemExit("No finished everyday-work run from a listed build, so there is nothing to put first.")
     page = render(store)
-    readme = replace_block(README.read_text(), readme_block(store))
-    problems = page_problems(page, catalog) + page_problems(readme_block(store), catalog)
+    readme = README.read_text()
+    problems = page_problems(page, catalog)
+    for name, block in readme_blocks(store).items():
+        readme = replace_block(readme, name, block)
+        problems += page_problems(block, catalog)
     if problems:
         raise SystemExit("Nothing written. The page has something that isn't on the published list:\n  "
                          + "\n  ".join(sorted(set(problems))))
@@ -1091,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if changed else 0
     PAGE.write_text(page)
     README.write_text(readme)
-    print(f"Wrote {PAGE.relative_to(ROOT)} and the README table from {args.results}")
+    print(f"Wrote {PAGE.relative_to(ROOT)} and the README tables from {args.results}")
     return 0
 
 

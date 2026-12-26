@@ -689,7 +689,7 @@ examples:
                     help="Daily work, six safe challenge categories, or everything in the Hearthbench score")
     bp.add_argument("--quick", action="store_true", help="One task from each part of the score, to check the setup. Never scored")
     bp.add_argument("--resume", type=Path, metavar="DIR", help="Finish a score run that stopped or had failed requests")
-    bp.add_argument("--draft", action="store_true", help="Run the short draft of score version 2 instead. Not on the results page yet")
+    bp.add_argument("--draft", action="store_true", help="Run the short draft of score version 2 instead, at every thinking level")
     bp.add_argument("--rounds", type=int, choices=(1, 2, 3), help="Draft score: questions of each kind, at each thinking level (default 3)")
     bp.add_argument("--thinking", metavar="LEVELS",
                     help="Draft score: all, or a comma-separated list such as off,low (default: all the model has)")
@@ -730,7 +730,7 @@ examples:
                            help="Arguments passed straight through to the script")
         entry.set_defaults(func=cmd_showdown, script=script)
 
-    rp = sub.add_parser("results", help="Rebuild docs/RESULTS.md and the README table from stored runs")
+    rp = sub.add_parser("results", help="Rebuild docs/RESULTS.md and the README tables from stored runs")
     rp.add_argument("--results", type=Path, help="Folder of stored runs (default: results/)")
     rp.add_argument("--check", action="store_true", help="Change nothing; exit 1 if the page is out of date")
     rp.add_argument("--everything", type=Path, metavar="FILE",
